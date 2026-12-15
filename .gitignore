@@ -1,0 +1,33 @@
+# OS & editor
+.DS_Store
+*.swp
+
+# Env & secrets
+.env
+.env.*
+!.env.example
+
+# Node / Next.js (framework/)
+node_modules/
+.next/
+out/
+build/
+*.tsbuildinfo
+next-env.d.ts
+
+# SQLite local runtime files
+*.db
+*.db-shm
+*.db-wal
+*.sqlite
+*.sqlite-shm
+*.sqlite-wal
+framework/data/
+
+# Python / ML (model/)
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+model/.cache/
+model/weights/

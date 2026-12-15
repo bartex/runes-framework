@@ -1,0 +1,48 @@
+import { findField } from "./integrity";
+import type { EntityDef, RecordData } from "./schema";
+import { describeExpectedValue, isEmptyValue, isValueCompatible } from "./values";
+
+export interface FieldProblem {
+  field: string;
+  message: string;
+}
+
+export function validatePayload(entity: EntityDef, payload: RecordData): FieldProblem[] {
+  const problems: FieldProblem[] = [];
+
+  for (const [fieldId, value] of Object.entries(payload)) {
+    const field = findField(entity, fieldId);
+
+    if (field === undefined) {
+      problems.push({ field: fieldId, message: `${entity.label} has no field "${fieldId}"` });
+      continue;
+    }
+
+    if (!isValueCompatible(field, value)) {
+      const expected = describeExpectedValue(field);
+      problems.push({ field: fieldId, message: `${field.label} must be ${expected}` });
+    }
+  }
+
+  return problems;
+}
+
+export function applyDefaults(entity: EntityDef, data: RecordData): RecordData {
+  const withDefaults: RecordData = { ...data };
+
+  for (const field of entity.fields) {
+    const missing = withDefaults[field.id] === undefined;
+
+    if (missing && field.defaultValue !== undefined) {
+      withDefaults[field.id] = field.defaultValue;
+    }
+  }
+
+  return withDefaults;
+}
+
+export function findMissingRequired(entity: EntityDef, data: RecordData): FieldProblem[] {
+  return entity.fields
+    .filter((field) => field.required && isEmptyValue(data[field.id]))
+    .map((field) => ({ field: field.id, message: `${field.label} is required` }));
+}
