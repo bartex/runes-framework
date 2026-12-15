@@ -165,9 +165,7 @@ export function RunesBar({
           >
             <div className="mb-3 flex items-center justify-between gap-3">
               <h3 className="text-sm">
-                {compileResult === null
-                  ? "Running the change"
-                  : diffSummaryOf(compileResult.diff)}
+                {compileResult === null ? "Running the change" : diffSummaryOf(compileResult.diff)}
               </h3>
               <button
                 type="button"
@@ -199,7 +197,12 @@ export function RunesBar({
                     className="btn btn--ghost btn--sm"
                     onClick={() => {
                       setPresetMode("preset");
-                      onCompile({ prompt, presetId, mode: "preset", modelSlot: DEFAULT_MODEL_SLOT });
+                      onCompile({
+                        prompt,
+                        presetId,
+                        mode: "preset",
+                        modelSlot: DEFAULT_MODEL_SLOT,
+                      });
                     }}
                   >
                     Run the instant preset instead
@@ -239,9 +242,7 @@ export function RunesBar({
                       />
                       {RESULT_MODE_LABELS[compileResult.mode]}
                     </span>
-                    <span className="truncate">
-                      {compileResult.modelId ?? DEFAULT_MODEL_LABEL}
-                    </span>
+                    <span className="truncate">{compileResult.modelId ?? DEFAULT_MODEL_LABEL}</span>
                   </p>
                   <details className="mt-3">
                     <summary className="cursor-pointer text-xs font-semibold">
