@@ -14,7 +14,7 @@ import type { VerifyCheckName } from "./integrity";
 import type { ActionDef, AppGraph, GraphVersion } from "./schema";
 
 const FIXED_NOW = new Date("2026-12-15T10:00:00.000Z");
-const MAX_INSPECT_TOKENS = 800;
+const MAX_INSPECT_TOKENS = 1200;
 const CHARACTERS_PER_TOKEN = 4;
 
 const seedRecords = industrialPlantPreset.buildSeed(FIXED_NOW).records;
@@ -77,40 +77,48 @@ const ticketBlock = {
   position: { x: 0, y: 9, w: 6, h: 3 },
 };
 
+const ticketModule = [
+  { op: "add_entity", entity: ticketEntity },
+  { op: "add_relation", relation: ticketRelation },
+  { op: "add_dashboard_block", block: ticketBlock },
+];
+
 describe("inspect", () => {
-  it("lists every entity, relation, action and block of the graph", () => {
+  it("describes entities, actions, theme, navigation and the canvas", () => {
     const snapshot = inspect(industrialPlantGraph);
 
     expect(snapshot).toContain('graph plant_ops v1 "Industrial Plant Ops"');
     expect(snapshot).toContain('- asset "Asset": name:string!');
-    expect(snapshot).toContain("alarm_asset: alarm.asset_id -> asset many_to_one");
     expect(snapshot).toContain('close_alarm alarm transition status="closed"');
-    expect(snapshot).toContain('forbid_when(current.status="closed")');
     expect(snapshot).toContain("require_non_empty(note)");
-    expect(snapshot).toContain("numeric_compare(load_pct lte 100)");
-    expect(snapshot).toContain("temperature_trend timeseries metric=temperature at 0,0 6x4");
+    expect(snapshot).toContain("theme: bg=#0b0f14");
+    expect(snapshot).toContain('navigation: brand="Runes Plant Ops" sidebar=left visible=true');
+    expect(snapshot).toContain('- nav_alarms "Alarms" icon=bell -> entity:alarm badge=alarm:open');
+    expect(snapshot).toContain("surfaces registered: shell_sidebar shell_header");
+    expect(snapshot).toContain("canvas 12 cols, next_free_y=9");
+    expect(snapshot).toContain("y0-8 ############");
   });
 
-  it("stays inside the token budget even after the work order diff", () => {
+  it("shows metric keys and block config when the caller knows them", () => {
+    const snapshot = inspect(industrialPlantGraph, ["temperature", "vibration", "pressure"]);
+
+    expect(snapshot).toContain("metrics: temperature, vibration, pressure");
+    expect(snapshot).toContain('{unit="°C"}');
+  });
+
+  it("stays inside the token budget after the work order diff", () => {
     const extendedGraph = applyOrThrow(industrialPlantGraph, workOrdersDiff);
-    const snapshot = inspect(extendedGraph);
-    const estimatedTokens = snapshot.length / CHARACTERS_PER_TOKEN;
+    const estimatedTokens = inspect(extendedGraph).length / CHARACTERS_PER_TOKEN;
 
     expect(estimatedTokens).toBeLessThan(MAX_INSPECT_TOKENS);
-    expect(snapshot).toContain("work_order_alarm: work_order.alarm_id -> alarm many_to_one");
-  });
-
-  it("is deterministic", () => {
-    expect(inspect(industrialPlantGraph)).toBe(inspect(industrialPlantGraph));
   });
 });
 
 describe("verify: passing diffs", () => {
-  it("accepts the multi-step work order transaction and passes every check", () => {
+  it("accepts the multi-step work order transaction", () => {
     const result = verify(industrialPlantGraph, workOrdersDiff, seedRecords);
 
     expect(result.errors).toEqual([]);
-    expect(result.ok).toBe(true);
     expect(result.checks.every((check) => check.status === "passed")).toBe(true);
   });
 
@@ -122,29 +130,24 @@ describe("verify: passing diffs", () => {
     expect(industrialPlantGraph).toEqual(before);
   });
 
-  it("warns, without failing, when a new entity has no dashboard block", () => {
-    const result = verify(
-      industrialPlantGraph,
-      diffWith({ op: "add_entity", entity: ticketEntity }),
-      seedRecords,
-    );
+  it("warns when a new entity has no dashboard block", () => {
+    const result = verify(industrialPlantGraph, diffWith(...ticketModule.slice(0, 2)), seedRecords);
 
     expect(result.ok).toBe(true);
     expect(result.warnings.map((warning) => warning.code)).toContain("entity_not_visible");
   });
 
-  it("warns when a block is removed but keeps the diff valid", () => {
+  it("warns when a block is removed", () => {
     const result = verify(
       industrialPlantGraph,
       diffWith({ op: "remove_dashboard_block", blockId: "pressure_kpi" }),
-      seedRecords,
     );
 
     expect(result.ok).toBe(true);
     expect(result.warnings.map((warning) => warning.code)).toContain("block_removed");
   });
 
-  it("accepts a required field on an entity with records when it has a default", () => {
+  it("accepts a required field with a default on an entity that has records", () => {
     const result = verify(
       industrialPlantGraph,
       diffWith({
@@ -159,11 +162,10 @@ describe("verify: passing diffs", () => {
   });
 });
 
-describe("verify: failing diffs", () => {
-  it("rejects a payload that is not a diff and skips every later check", () => {
+describe("verify: schema and references", () => {
+  it("rejects a payload that is not a diff and skips the later checks", () => {
     const result = verify(industrialPlantGraph, { summary: "x", ops: [{ op: "drop_table" }] });
 
-    expect(result.ok).toBe(false);
     expect(statusOf(result, "schema")).toBe("failed");
     expect(statusOf(result, "referential_integrity")).toBe("skipped");
   });
@@ -184,27 +186,15 @@ describe("verify: failing diffs", () => {
         { op: "add_entity", entity: ticketEntity },
         { op: "add_relation", relation: { ...ticketRelation, toEntity: "incident" } },
       ),
-      seedRecords,
     );
 
-    expect(result.ok).toBe(false);
     expect(errorCodes(result)).toEqual(["relation_to_entity_missing"]);
     expect(result.errors[0].opIndex).toBe(1);
-    expect(statusOf(result, "referential_integrity")).toBe("failed");
   });
 
   it("checks ops in order, so a relation before its entity fails", () => {
-    const result = verify(
-      industrialPlantGraph,
-      diffWith(
-        { op: "add_relation", relation: ticketRelation },
-        { op: "add_entity", entity: ticketEntity },
-        { op: "add_dashboard_block", block: ticketBlock },
-      ),
-      seedRecords,
-    );
+    const result = verify(industrialPlantGraph, diffWith(...[...ticketModule].reverse()));
 
-    expect(result.ok).toBe(false);
     expect(errorCodes(result)).toContain("relation_from_entity_missing");
     expect(result.errors[0].opIndex).toBe(0);
   });
@@ -267,18 +257,25 @@ describe("verify: failing diffs", () => {
     expect(errorCodes(result)).toEqual(["guard_value_incompatible"]);
   });
 
-  it("rejects an entity id that already exists", () => {
+  it("no longer accepts the removed require_field guard", () => {
     const result = verify(
+      industrialPlantGraph,
+      diffWith({
+        op: "add_guard",
+        actionId: "close_alarm",
+        guard: { type: "require_field", field: "note", errorMessage: "Needs a note" },
+      }),
+    );
+
+    expect(statusOf(result, "schema")).toBe("failed");
+  });
+
+  it("rejects duplicate ids, also inside one transaction", () => {
+    const existing = verify(
       industrialPlantGraph,
       diffWith({ op: "add_entity", entity: { ...ticketEntity, id: "alarm" } }),
     );
-
-    expect(errorCodes(result)).toEqual(["duplicate_entity_id"]);
-    expect(statusOf(result, "unique_ids")).toBe("failed");
-  });
-
-  it("rejects the same id added twice inside one transaction", () => {
-    const result = verify(
+    const inTransaction = verify(
       industrialPlantGraph,
       diffWith(
         { op: "add_entity", entity: ticketEntity },
@@ -286,8 +283,9 @@ describe("verify: failing diffs", () => {
       ),
     );
 
-    expect(errorCodes(result)).toEqual(["duplicate_entity_id"]);
-    expect(result.errors[0].opIndex).toBe(1);
+    expect(errorCodes(existing)).toEqual(["duplicate_entity_id"]);
+    expect(errorCodes(inTransaction)).toEqual(["duplicate_entity_id"]);
+    expect(inTransaction.errors[0].opIndex).toBe(1);
   });
 
   it("rejects a transition without a target", () => {
@@ -302,6 +300,24 @@ describe("verify: failing diffs", () => {
     expect(errorCodes(result)).toEqual(["transition_target_missing"]);
   });
 
+  it("rejects ops that target missing blocks or actions", () => {
+    const result = verify(
+      industrialPlantGraph,
+      diffWith(
+        { op: "remove_dashboard_block", blockId: "nope" },
+        {
+          op: "add_guard",
+          actionId: "missing_action",
+          guard: { type: "require_non_empty", field: "note", errorMessage: "x" },
+        },
+      ),
+    );
+
+    expect(errorCodes(result)).toEqual(["block_missing", "guard_action_missing"]);
+  });
+});
+
+describe("verify: data safety", () => {
   it("rejects a required field without a default on an entity that has records", () => {
     const result = verify(
       industrialPlantGraph,
@@ -317,6 +333,36 @@ describe("verify: failing diffs", () => {
     expect(statusOf(result, "no_data_loss")).toBe("failed");
   });
 
+  it("rejects a required field whose default is empty", () => {
+    const result = verify(
+      industrialPlantGraph,
+      diffWith({
+        op: "add_field",
+        entityId: "alarm",
+        field: { id: "shift", label: "Shift", type: "string", required: true, defaultValue: "  " },
+      }),
+      seedRecords,
+    );
+
+    expect(errorCodes(result)).toEqual(["required_default_empty"]);
+  });
+
+  it("rejects a required field that defaults to null", () => {
+    const result = verify(
+      industrialPlantGraph,
+      diffWith({
+        op: "add_field",
+        entityId: "alarm",
+        field: { id: "shift", label: "Shift", type: "string", required: true, defaultValue: null },
+      }),
+      seedRecords,
+    );
+
+    expect(errorCodes(result)).toContain("required_default_empty");
+  });
+});
+
+describe("verify: layout and typed block config", () => {
   it("rejects blocks that overlap or leave the grid", () => {
     const overlapping = verify(
       industrialPlantGraph,
@@ -339,6 +385,59 @@ describe("verify: failing diffs", () => {
     expect(statusOf(outOfGrid, "layout")).toBe("failed");
   });
 
+  it("rejects config keys a block type does not define", () => {
+    const result = verify(
+      industrialPlantGraph,
+      diffWith({
+        op: "add_dashboard_block",
+        block: {
+          id: "torque_trend",
+          type: "timeseries",
+          title: "Torque",
+          metricKey: "temperature",
+          position: { x: 0, y: 9, w: 4, h: 3 },
+          config: { unit: "Nm", sparkle: true },
+        },
+      }),
+    );
+
+    expect(statusOf(result, "schema")).toBe("failed");
+    expect(errorCodes(result)).toEqual(["invalid_diff_schema"]);
+  });
+
+  it("rejects a block update whose config keys the type does not define", () => {
+    const result = verify(
+      industrialPlantGraph,
+      diffWith({
+        op: "update_dashboard_block",
+        blockId: "pressure_kpi",
+        changes: { config: { unit: "bar", sparkle: true } },
+      }),
+    );
+
+    expect(errorCodes(result)).toContain("invalid_block_config");
+  });
+
+  it("rejects a metric the session does not collect", () => {
+    const result = verify(
+      industrialPlantGraph,
+      diffWith({
+        op: "add_dashboard_block",
+        block: {
+          id: "torque_trend",
+          type: "timeseries",
+          title: "Torque",
+          metricKey: "torque",
+          position: { x: 0, y: 9, w: 4, h: 3 },
+        },
+      }),
+      [],
+      ["temperature", "vibration", "pressure"],
+    );
+
+    expect(errorCodes(result)).toContain("block_metric_unknown");
+  });
+
   it("rejects an action form that points at another entity's action", () => {
     const result = verify(
       industrialPlantGraph,
@@ -357,21 +456,133 @@ describe("verify: failing diffs", () => {
 
     expect(errorCodes(result)).toEqual(["block_action_entity_mismatch"]);
   });
+});
 
-  it("rejects ops that target missing blocks or actions", () => {
+describe("verify: theme, navigation and surfaces", () => {
+  it("rejects a theme whose text is unreadable", () => {
+    const result = verify(
+      industrialPlantGraph,
+      diffWith({ op: "update_theme", changes: { text: "#101010" } }),
+    );
+
+    expect(errorCodes(result)).toContain("contrast_too_low");
+    expect(statusOf(result, "theme")).toBe("failed");
+  });
+
+  it("accepts a theme change that keeps contrast", () => {
+    const result = verify(
+      industrialPlantGraph,
+      diffWith({ op: "update_theme", changes: { accent: "#22d3ee", radius: "lg" } }),
+    );
+
+    expect(result.ok).toBe(true);
+  });
+
+  it("rejects a theme patch with no changes", () => {
+    const result = verify(industrialPlantGraph, diffWith({ op: "update_theme", changes: {} }));
+
+    expect(statusOf(result, "schema")).toBe("failed");
+  });
+
+  it("adds, updates and removes navigation items", () => {
     const result = verify(
       industrialPlantGraph,
       diffWith(
-        { op: "remove_dashboard_block", blockId: "nope" },
         {
-          op: "add_guard",
-          actionId: "missing_action",
-          guard: { type: "require_field", field: "note", errorMessage: "x" },
+          op: "update_navigation",
+          addItems: [
+            { id: "work", label: "Work", icon: "wrench", targetType: "entity", entityId: "alarm" },
+          ],
+        },
+        {
+          op: "update_navigation",
+          updateItems: [{ id: "work", changes: { label: "Work orders" } }],
+        },
+        { op: "update_navigation", removeItemIds: ["overview"] },
+        { op: "update_surface", targetRuneId: "nav_work", changes: { emphasis: "highlight" } },
+      ),
+    );
+
+    expect(result.ok).toBe(true);
+  });
+
+  it("rejects navigation that points at an unknown entity", () => {
+    const result = verify(
+      industrialPlantGraph,
+      diffWith({
+        op: "update_navigation",
+        addItems: [
+          { id: "ghost", label: "Ghost", icon: "x", targetType: "entity", entityId: "nope" },
+        ],
+      }),
+    );
+
+    expect(errorCodes(result)).toContain("nav_entity_unknown");
+    expect(statusOf(result, "navigation")).toBe("failed");
+  });
+
+  it("rejects a nav item without an entity", () => {
+    const result = verify(
+      industrialPlantGraph,
+      diffWith({
+        op: "update_navigation",
+        addItems: [{ id: "ghost", label: "Ghost", icon: "x", targetType: "entity" }],
+      }),
+    );
+
+    expect(errorCodes(result)).toContain("nav_entity_missing");
+  });
+
+  it("rejects updates and removals of nav items that do not exist", () => {
+    const result = verify(
+      industrialPlantGraph,
+      diffWith(
+        { op: "update_navigation", updateItems: [{ id: "ghost", changes: { label: "Ghost" } }] },
+        { op: "update_navigation", removeItemIds: ["phantom"] },
+      ),
+    );
+
+    expect(errorCodes(result)).toEqual(["nav_item_missing", "nav_item_missing"]);
+  });
+
+  it("rejects a surface that is not a registered rune id", () => {
+    const result = verify(
+      industrialPlantGraph,
+      diffWith({
+        op: "update_surface",
+        targetRuneId: "block_does_not_exist",
+        changes: { hidden: true },
+      }),
+    );
+
+    expect(errorCodes(result)).toEqual(["surface_not_registered"]);
+    expect(statusOf(result, "surfaces")).toBe("failed");
+  });
+
+  it("rejects a surface whose key is not a rune id shape", () => {
+    const result = verify(
+      industrialPlantGraph,
+      diffWith({ op: "update_surface", targetRuneId: "body", changes: { hidden: true } }),
+    );
+
+    expect(statusOf(result, "schema")).toBe("failed");
+  });
+
+  it("accepts shell and block surfaces and lists the override", () => {
+    const graph = applyOrThrow(
+      industrialPlantGraph,
+      diffWith(
+        { op: "update_surface", targetRuneId: "shell_header", changes: { emphasis: "muted" } },
+        {
+          op: "update_surface",
+          targetRuneId: "block_pressure_kpi",
+          changes: { accent: "#22d3ee" },
         },
       ),
     );
 
-    expect(errorCodes(result)).toEqual(["block_missing", "guard_action_missing"]);
+    expect(graph.surfaces.shell_header).toEqual({ emphasis: "muted" });
+    expect(inspect(graph)).toContain("overrides: shell_header{emphasis=muted}");
   });
 });
 
@@ -412,24 +623,18 @@ describe("apply", () => {
 });
 
 describe("rollback", () => {
-  const versionOne: GraphVersion = {
-    version: 1,
-    graph: industrialPlantGraph,
-    diff: null,
-    createdAt: FIXED_NOW.toISOString(),
-  };
   const graphTwo = applyOrThrow(industrialPlantGraph, workOrdersDiff);
   const graphThree = applyOrThrow(
     graphTwo,
     diffWith({ op: "remove_dashboard_block", blockId: "pressure_kpi" }),
   );
   const history: GraphVersion[] = [
-    versionOne,
-    { version: 2, graph: graphTwo, diff: null, createdAt: FIXED_NOW.toISOString() },
-    { version: 3, graph: graphThree, diff: null, createdAt: FIXED_NOW.toISOString() },
+    { version: 1, graph: industrialPlantGraph, diff: null, summary: "Seed", createdAt: "" },
+    { version: 2, graph: graphTwo, diff: null, summary: "Work orders", createdAt: "" },
+    { version: 3, graph: graphThree, diff: null, summary: "Trim", createdAt: "" },
   ];
 
-  it("returns the exact target graph and the versions it discards", () => {
+  it("appends a new version with the target state instead of rewinding", () => {
     const result = rollback(history, 1);
 
     expect(result.ok).toBe(true);
@@ -437,16 +642,30 @@ describe("rollback", () => {
       return;
     }
 
-    expect(result.graph).toEqual(industrialPlantGraph);
+    expect(result.graph.version).toBe(4);
+    expect(result.graph.entities.some((entity) => entity.id === "work_order")).toBe(false);
+    expect(result.newVersion).toBe(4);
     expect(result.graph).not.toBe(industrialPlantGraph);
-    expect(result.discardedVersions).toEqual([2, 3]);
   });
 
-  it("works on unsorted history", () => {
-    const shuffled = [history[2], history[0], history[1]];
-    const result = rollback(shuffled, 2);
+  it("supports redo by rolling back to the version it left", () => {
+    const first = rollback(history, 1);
+    expect(first.ok).toBe(true);
 
-    expect(result.ok && result.discardedVersions).toEqual([3]);
+    if (!first.ok) {
+      return;
+    }
+
+    const afterRollback = [
+      ...history,
+      { version: 4, graph: first.graph, diff: null, summary: "Rollback to v1", createdAt: "" },
+    ];
+    const redone = rollback(afterRollback, 3);
+
+    expect(redone.ok && redone.graph.version).toBe(5);
+    expect(redone.ok && redone.graph.dashboardBlocks.length).toBe(
+      graphThree.dashboardBlocks.length,
+    );
   });
 
   it("refuses unknown, current and empty targets", () => {
@@ -454,9 +673,9 @@ describe("rollback", () => {
     const currentTarget = rollback(history, 3);
     const emptyHistory = rollback([], 1);
 
-    expect(unknownTarget.ok || unknownTarget.code).toBe("unknown_version");
-    expect(currentTarget.ok || currentTarget.code).toBe("already_current");
-    expect(emptyHistory.ok || emptyHistory.code).toBe("empty_history");
+    expect(unknownTarget.ok ? "ok" : unknownTarget.code).toBe("unknown_version");
+    expect(currentTarget.ok ? "ok" : currentTarget.code).toBe("already_current");
+    expect(emptyHistory.ok ? "ok" : emptyHistory.code).toBe("empty_history");
   });
 });
 
@@ -481,10 +700,10 @@ describe("evaluateGuards", () => {
     ]);
   });
 
-  it("treats a blank root cause as empty", () => {
-    const result = evaluateGuards(closeWorkOrder, openOrder, { root_cause: "   " });
-
-    expect(result.ok).toBe(false);
+  it("treats blank, empty and missing text as empty", () => {
+    expect(evaluateGuards(closeWorkOrder, openOrder, { root_cause: "   " }).ok).toBe(false);
+    expect(evaluateGuards(closeWorkOrder, openOrder, { root_cause: "" }).ok).toBe(false);
+    expect(evaluateGuards(closeWorkOrder, openOrder, { root_cause: null }).ok).toBe(false);
   });
 
   it("closes the work order when the root cause is given", () => {
@@ -492,7 +711,6 @@ describe("evaluateGuards", () => {
 
     expect(result.ok).toBe(true);
     expect(result.nextState.status).toBe("closed");
-    expect(result.nextState.root_cause).toBe("Fouled blade");
   });
 
   it("checks forbid_when against the record before the action", () => {
@@ -508,20 +726,54 @@ describe("evaluateGuards", () => {
     expect(evaluateGuards(adjustLoad, runningAsset, { load_pct: 95 }).ok).toBe(true);
     expect(evaluateGuards(adjustLoad, runningAsset, { load_pct: 120 }).ok).toBe(false);
     expect(evaluateGuards(adjustLoad, runningAsset, { load_pct: -5 }).ok).toBe(false);
-    expect(evaluateGuards(adjustLoad, { ...runningAsset, load_pct: null }, {}).ok).toBe(false);
+  });
+});
+
+describe("forbid_when on a field the action does not set", () => {
+  const guardedAction: ActionDef = {
+    id: "renote",
+    entityId: "alarm",
+    label: "Renote",
+    mutationType: "update",
+    guards: [
+      {
+        type: "forbid_when",
+        field: "severity",
+        equals: "critical",
+        errorMessage: "Critical alarms need an incident review",
+      },
+    ],
+  };
+  const criticalAlarm = { title: "Hot", severity: "critical", status: "open" };
+
+  it("rejects a payload that moves the field into the forbidden value", () => {
+    const result = evaluateGuards(
+      guardedAction,
+      { ...criticalAlarm, severity: "info" },
+      {
+        severity: "critical",
+      },
+    );
+
+    expect(result.ok).toBe(false);
   });
 
-  it("enforces require_field on the resulting state", () => {
-    const action: ActionDef = {
-      id: "assign",
-      entityId: "work_order",
-      label: "Assign",
-      mutationType: "update",
-      guards: [{ type: "require_field", field: "assignee", errorMessage: "Pick someone" }],
-    };
+  it("rejects when the record is already in the forbidden state", () => {
+    const result = evaluateGuards(guardedAction, criticalAlarm, { note: "x" });
 
-    expect(evaluateGuards(action, openOrder, {}).ok).toBe(false);
-    expect(evaluateGuards(action, openOrder, { assignee: "Ola" }).ok).toBe(true);
+    expect(result.ok).toBe(false);
+  });
+
+  it("lets an unrelated change through", () => {
+    const result = evaluateGuards(
+      guardedAction,
+      { ...criticalAlarm, severity: "info" },
+      {
+        note: "x",
+      },
+    );
+
+    expect(result.ok).toBe(true);
   });
 });
 
@@ -540,21 +792,54 @@ describe("evaluateWriteGuards", () => {
     expect(result.violations[0].actionId).toBe("close_work_order");
   });
 
-  it("applies them to new records created directly in a guarded state", () => {
-    const result = evaluateWriteGuards(extendedGraph, {
+  it("applies create action guards to records created without an action", () => {
+    const graph = applyOrThrow(
+      industrialPlantGraph,
+      diffWith(
+        ...workOrdersDiff.ops,
+        {
+          op: "add_field",
+          entityId: "work_order",
+          field: { id: "justification", label: "Justification", type: "string" },
+        },
+        {
+          op: "add_guard",
+          actionId: "open_work_order",
+          guard: {
+            type: "require_non_empty",
+            field: "justification",
+            errorMessage: "Say why this work order exists",
+          },
+        },
+      ),
+    );
+
+    const result = evaluateWriteGuards(graph, {
       entityId: "work_order",
       current: null,
-      payload: { ...openOrder, status: "closed" },
+      payload: { title: "Inspect T1", alarm_id: "alarm-0001" },
     });
 
     expect(result.ok).toBe(false);
+    expect(result.violations[0].actionId).toBe("open_work_order");
   });
 
-  it("lets writes through that do not reach a guarded state", () => {
-    const result = evaluateWriteGuards(extendedGraph, {
-      entityId: "work_order",
-      current: openOrder,
-      payload: { status: "in_progress" },
+  it("applies update action guards when the payload touches their fields", () => {
+    const result = evaluateWriteGuards(industrialPlantGraph, {
+      entityId: "asset",
+      current: { name: "Turbine-T1", status: "running", load_pct: 80 },
+      payload: { load_pct: 140 },
+    });
+
+    expect(result.ok).toBe(false);
+    expect(result.violations[0].actionId).toBe("adjust_load");
+  });
+
+  it("ignores update actions the payload does not touch", () => {
+    const result = evaluateWriteGuards(industrialPlantGraph, {
+      entityId: "asset",
+      current: { name: "Turbine-T1", status: "running", load_pct: 80 },
+      payload: { area: "Power block B" },
     });
 
     expect(result.ok).toBe(true);

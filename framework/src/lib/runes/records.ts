@@ -1,5 +1,5 @@
 import { findField } from "./integrity";
-import type { EntityDef, RecordData } from "./schema";
+import type { AppGraph, EntityDef, RecordData, StoredRecord } from "./schema";
 import { describeExpectedValue, isEmptyValue, isValueCompatible } from "./values";
 
 export interface FieldProblem {
@@ -45,4 +45,40 @@ export function findMissingRequired(entity: EntityDef, data: RecordData): FieldP
   return entity.fields
     .filter((field) => field.required && isEmptyValue(data[field.id]))
     .map((field) => ({ field: field.id, message: `${field.label} is required` }));
+}
+
+export function findUniquenessProblems(
+  graph: AppGraph,
+  entity: EntityDef,
+  data: RecordData,
+  records: readonly StoredRecord[],
+  currentRecordId?: string,
+): FieldProblem[] {
+  const problems: FieldProblem[] = [];
+  const oneToOneRelations = graph.relations.filter(
+    (relation) => relation.fromEntity === entity.id && relation.cardinality === "one_to_one",
+  );
+
+  for (const relation of oneToOneRelations) {
+    const candidate = data[relation.fromField];
+
+    if (typeof candidate !== "string") {
+      continue;
+    }
+
+    const taken = records.some((record) => {
+      if (record.entityId !== entity.id || record.id === currentRecordId) {
+        return false;
+      }
+
+      return record.data[relation.fromField] === candidate;
+    });
+
+    if (taken) {
+      const message = `${entity.label} already links to ${relation.toEntity} "${candidate}" one to one`;
+      problems.push({ field: relation.fromField, message });
+    }
+  }
+
+  return problems;
 }

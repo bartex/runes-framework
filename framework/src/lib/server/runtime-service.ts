@@ -1,14 +1,21 @@
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import type { RunesDatabase } from "@/lib/db/connection";
-import { getRecord, insertRecord, listRecords, updateRecordData } from "@/lib/db/record-store";
 import {
-  commitGraphVersion,
+  backfillFieldDefault,
+  getRecord,
+  insertRecord,
+  listMetricKeys,
+  listRecords,
+  pruneOrphanRecords,
+  updateRecordData,
+} from "@/lib/db/record-store";
+import {
+  appendGraphVersion,
   ensureSession,
-  getActiveHistory,
   getCurrentVersion,
+  getHistory,
   loadSessionState,
-  markVersionsRolledBack,
   resetSession,
   VersionConflictError,
   type SessionState,
@@ -25,6 +32,7 @@ import { findAction, findEntity } from "@/lib/runes/integrity";
 import {
   applyDefaults,
   findMissingRequired,
+  findUniquenessProblems,
   validatePayload,
   type FieldProblem,
 } from "@/lib/runes/records";
@@ -38,8 +46,6 @@ import {
 import { fail, succeed, type ServiceResult } from "./result";
 
 const ACTIVE_PRESET = industrialPlantPreset;
-const RECORD_ID_SUFFIX_LENGTH = 8;
-const MAX_RECORD_ID_LENGTH = 128;
 
 const HTTP_BAD_REQUEST = 400;
 const HTTP_NOT_FOUND = 404;
@@ -53,6 +59,7 @@ const DiffRequestSchema = z.strictObject({
 
 const RollbackRequestSchema = z.strictObject({
   targetVersion: z.number().int().min(1),
+  expectedVersion: z.number().int().min(1).optional(),
 });
 
 const CreateRecordRequestSchema = z.strictObject({
@@ -60,7 +67,7 @@ const CreateRecordRequestSchema = z.strictObject({
 });
 
 const RunActionRequestSchema = z.strictObject({
-  recordId: z.string().min(1).max(MAX_RECORD_ID_LENGTH).optional(),
+  recordId: z.string().min(1).max(128).optional(),
   payload: RecordDataSchema.default({}),
 });
 
@@ -76,7 +83,8 @@ export interface ApplyResponse {
 
 export interface RollbackResponse {
   graph: AppGraph;
-  discardedVersions: number[];
+  targetVersion: number;
+  newVersion: number;
 }
 
 export interface ActionResponse {
@@ -96,6 +104,11 @@ function parseRequest<T>(schema: z.ZodType<T>, body: unknown): ServiceResult<T> 
   }
 
   return succeed(parsed.data);
+}
+
+function conflict(currentVersion: number): ServiceResult<never> {
+  const message = `Graph moved to version ${currentVersion}; reload and retry`;
+  return fail(HTTP_CONFLICT, "version_conflict", message, { currentVersion });
 }
 
 function findReferenceProblems(
@@ -132,6 +145,7 @@ function checkRecordState(
   entity: EntityDef,
   data: RecordData,
   records: readonly StoredRecord[],
+  currentRecordId?: string,
 ): ServiceResult<RecordData> {
   const missing = findMissingRequired(entity, data);
 
@@ -150,24 +164,21 @@ function checkRecordState(
     return fail(HTTP_UNPROCESSABLE, "invalid_reference", message, referenceProblems);
   }
 
+  const uniquenessProblems = findUniquenessProblems(graph, entity, data, records, currentRecordId);
+  if (uniquenessProblems.length > 0) {
+    const message = "A one to one reference is already taken";
+    return fail(HTTP_UNPROCESSABLE, "duplicate_reference", message, uniquenessProblems);
+  }
+
   return succeed(data);
 }
 
-function checkExpectedVersion(
-  currentVersion: number,
-  expectedVersion: number | undefined,
-): ServiceResult<number> {
-  if (expectedVersion !== undefined && expectedVersion !== currentVersion) {
-    const message = `Graph moved to version ${currentVersion}; re-run verify on the latest graph`;
-    return fail(HTTP_CONFLICT, "version_conflict", message, { currentVersion });
-  }
-
-  return succeed(currentVersion);
+function newRecordId(entityId: string): string {
+  return `${entityId}-${randomUUID()}`;
 }
 
-function newRecordId(entityId: string): string {
-  const suffix = randomUUID().slice(0, RECORD_ID_SUFFIX_LENGTH);
-  return `${entityId}-${suffix}`;
+function entityIdsOf(graph: AppGraph): string[] {
+  return graph.entities.map((entity) => entity.id);
 }
 
 export function openSession(
@@ -199,14 +210,15 @@ export function verifyGraphDiff(
 
   ensureSession(database, sessionId, ACTIVE_PRESET);
   const current = getCurrentVersion(database, sessionId);
-  const versionCheck = checkExpectedVersion(current.version, request.data.expectedVersion);
+  const expectedVersion = request.data.expectedVersion;
 
-  if (!versionCheck.ok) {
-    return versionCheck;
+  if (expectedVersion !== undefined && expectedVersion !== current.version) {
+    return conflict(current.version);
   }
 
   const records = listRecords(database, sessionId);
-  const verification = verify(current.graph, request.data.diff, records);
+  const metrics = listMetricKeys(database, sessionId);
+  const verification = verify(current.graph, request.data.diff, records, metrics);
 
   return succeed({ version: current.version, verification });
 }
@@ -223,25 +235,56 @@ export function applyGraphDiff(
 
   ensureSession(database, sessionId, ACTIVE_PRESET);
   const current = getCurrentVersion(database, sessionId);
-  const versionCheck = checkExpectedVersion(current.version, request.data.expectedVersion);
+  const expectedVersion = request.data.expectedVersion;
 
-  if (!versionCheck.ok) {
-    return versionCheck;
+  if (expectedVersion !== undefined && expectedVersion !== current.version) {
+    return conflict(current.version);
   }
 
   const records = listRecords(database, sessionId);
-  const result = apply(current.graph, request.data.diff, records);
+  const metrics = listMetricKeys(database, sessionId);
+  const result = apply(current.graph, request.data.diff, records, metrics);
 
   if (!result.ok) {
     const message = "verify() rejected the diff; the graph was not changed";
     return fail(HTTP_UNPROCESSABLE, "diff_rejected", message, result.verification);
   }
 
+  const now = new Date();
+  const activate = database.transaction(() => {
+    appendGraphVersion(
+      database,
+      sessionId,
+      result.graph,
+      result.diff,
+      result.diff.summary,
+      current.version,
+      now,
+    );
+
+    for (const op of result.diff.ops) {
+      const addsDefault = op.op === "add_field" && op.field.defaultValue !== undefined;
+
+      if (addsDefault && op.field.defaultValue !== undefined) {
+        backfillFieldDefault(
+          database,
+          sessionId,
+          op.entityId,
+          op.field.id,
+          op.field.defaultValue,
+          now,
+        );
+      }
+    }
+
+    pruneOrphanRecords(database, sessionId, entityIdsOf(result.graph));
+  });
+
   try {
-    commitGraphVersion(database, sessionId, result.graph, result.diff);
+    activate();
   } catch (error) {
     if (error instanceof VersionConflictError) {
-      return fail(HTTP_CONFLICT, "version_conflict", error.message);
+      return conflict(error.currentVersion);
     }
     throw error;
   }
@@ -261,8 +304,20 @@ export function rollbackGraph(
 
   ensureSession(database, sessionId, ACTIVE_PRESET);
 
-  const rollbackInTransaction = database.transaction((): ServiceResult<RollbackResponse> => {
-    const history = getActiveHistory(database, sessionId);
+  const restore = database.transaction((): ServiceResult<RollbackResponse> => {
+    const history = getHistory(database, sessionId);
+    const current = history.at(-1);
+
+    if (current === undefined) {
+      return fail(HTTP_NOT_FOUND, "session_not_found", "This session has no graph versions");
+    }
+
+    const expectedVersion = request.data.expectedVersion;
+
+    if (expectedVersion !== undefined && expectedVersion !== current.version) {
+      return conflict(current.version);
+    }
+
     const result = rollback(history, request.data.targetVersion);
 
     if (!result.ok) {
@@ -270,11 +325,27 @@ export function rollbackGraph(
       return fail(status, result.code, result.message);
     }
 
-    markVersionsRolledBack(database, sessionId, result.discardedVersions);
-    return succeed({ graph: result.graph, discardedVersions: result.discardedVersions });
+    const now = new Date();
+    const summary = `Rollback to v${result.targetVersion}`;
+
+    appendGraphVersion(database, sessionId, result.graph, null, summary, current.version, now);
+    pruneOrphanRecords(database, sessionId, entityIdsOf(result.graph));
+
+    return succeed({
+      graph: result.graph,
+      targetVersion: result.targetVersion,
+      newVersion: result.newVersion,
+    });
   });
 
-  return rollbackInTransaction();
+  try {
+    return restore();
+  } catch (error) {
+    if (error instanceof VersionConflictError) {
+      return conflict(error.currentVersion);
+    }
+    throw error;
+  }
 }
 
 export function createRecord(
@@ -403,7 +474,12 @@ export function runAction(
     const payload = createsRecord
       ? applyDefaults(entity, request.data.payload)
       : request.data.payload;
-    const guards = evaluateWriteGuards(graph, { entityId: entity.id, action, current, payload });
+    const guards = evaluateWriteGuards(graph, {
+      entityId: entity.id,
+      action,
+      current,
+      payload,
+    });
 
     if (!guards.ok) {
       return fail(
@@ -415,7 +491,7 @@ export function runAction(
     }
 
     const records = listRecords(database, sessionId);
-    const stateCheck = checkRecordState(graph, entity, guards.nextState, records);
+    const stateCheck = checkRecordState(graph, entity, guards.nextState, records, existing?.id);
     if (!stateCheck.ok) {
       return stateCheck;
     }

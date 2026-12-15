@@ -1,16 +1,21 @@
 import {
+  blockMetricKey,
   createIssue,
   findAction,
   findBlock,
   findEntity,
   findField,
+  findNavItem,
+  registeredRuneIds,
   validateAction,
   validateBlock,
   validateEntity,
   validateFieldDefinition,
   validateGraph,
   validateGuard,
+  validateNavigation,
   validateRelation,
+  validateTheme,
   VERIFY_CHECKS,
   type VerifyCheckName,
   type VerifyIssue,
@@ -18,16 +23,20 @@ import {
 import {
   AtomicGraphDiffSchema,
   DASHBOARD_GRID_COLUMNS,
+  DashboardBlockDefSchema,
   type ActionDef,
   type AppGraph,
   type AtomicGraphDiff,
+  type DashboardBlockDef,
   type FieldDef,
   type GraphOp,
   type GraphVersion,
   type Guard,
+  type Navigation,
   type RecordData,
   type Scalar,
   type StoredRecord,
+  type Theme,
 } from "./schema";
 import { compareNumbers, isEmptyValue } from "./values";
 
@@ -49,9 +58,11 @@ export type ApplyResult =
   | { ok: true; graph: AppGraph; diff: AtomicGraphDiff; verification: VerifyResult }
   | { ok: false; verification: VerifyResult };
 
+export type RollbackFailureCode = "unknown_version" | "already_current" | "empty_history";
+
 export type RollbackResult =
-  | { ok: true; graph: AppGraph; discardedVersions: number[] }
-  | { ok: false; code: "unknown_version" | "already_current" | "empty_history"; message: string };
+  | { ok: true; graph: AppGraph; targetVersion: number; newVersion: number }
+  | { ok: false; code: RollbackFailureCode; message: string };
 
 export interface GuardViolation {
   actionId: string;
@@ -74,6 +85,11 @@ export interface RecordWrite {
   payload: RecordData;
 }
 
+export interface VerifyOptions {
+  records?: readonly StoredRecord[];
+  metrics?: readonly string[];
+}
+
 interface OpCheck {
   errors: VerifyIssue[];
   warnings: VerifyIssue[];
@@ -84,6 +100,10 @@ interface Simulation {
   candidate: AppGraph | null;
   diff: AtomicGraphDiff | null;
 }
+
+const EMPTY_CHECK: OpCheck = { errors: [], warnings: [] };
+const CANVAS_FREE = ".";
+const CANVAS_TAKEN = "#";
 
 function formatScalar(value: Scalar | undefined): string {
   return JSON.stringify(value ?? null);
@@ -101,9 +121,6 @@ function formatField(field: FieldDef): string {
 
 function formatGuard(guard: Guard): string {
   switch (guard.type) {
-    case "require_field": {
-      return `require_field(${guard.field})`;
-    }
     case "require_non_empty": {
       return `require_non_empty(${guard.field})`;
     }
@@ -127,8 +144,80 @@ function formatAction(action: ActionDef): string {
   return `- ${action.id} ${action.entityId} ${action.mutationType}${target}${guardPart}`;
 }
 
-export function inspect(graph: AppGraph): string {
+function formatConfig(config: Record<string, unknown>): string {
+  const entries = Object.entries(config);
+
+  if (entries.length === 0) {
+    return "";
+  }
+
+  const parts = entries.map(([key, value]) => `${key}=${JSON.stringify(value)}`);
+
+  return ` {${parts.join(" ")}}`;
+}
+
+function renderCanvasMap(graph: AppGraph): string[] {
+  const blocks = graph.dashboardBlocks;
+
+  if (blocks.length === 0) {
+    return ["canvas 12 cols, empty"];
+  }
+
+  const rowCount = Math.max(...blocks.map((block) => block.position.y + block.position.h));
+  const cells = Array.from({ length: rowCount }, () =>
+    Array.from({ length: DASHBOARD_GRID_COLUMNS }, () => CANVAS_FREE),
+  );
+
+  for (const block of blocks) {
+    const { x, y, w, h } = block.position;
+
+    for (let row = y; row < y + h; row += 1) {
+      for (let column = x; column < x + w; column += 1) {
+        if (cells[row] !== undefined && column < DASHBOARD_GRID_COLUMNS) {
+          cells[row][column] = CANVAS_TAKEN;
+        }
+      }
+    }
+  }
+
+  const lines = [`canvas 12 cols, next_free_y=${rowCount}`];
+  let rangeStart = 0;
+
+  for (let row = 1; row <= rowCount; row += 1) {
+    const patternChanged = row === rowCount || cells[row].join("") !== cells[rangeStart].join("");
+
+    if (!patternChanged) {
+      continue;
+    }
+
+    const rangeEnd = row - 1;
+    const rangeLabel = rangeStart === rangeEnd ? `y${rangeStart}` : `y${rangeStart}-${rangeEnd}`;
+    lines.push(`  ${rangeLabel} ${cells[rangeStart].join("")}`);
+    rangeStart = row;
+  }
+
+  return lines;
+}
+
+function renderSurfaceOverrides(graph: AppGraph): string {
+  const entries = Object.entries(graph.surfaces);
+
+  if (entries.length === 0) {
+    return "  overrides: none";
+  }
+
+  const parts = entries.map(([runeId, style]) => {
+    const fields = Object.entries(style).map(([key, value]) => `${key}=${String(value)}`);
+    return `${runeId}{${fields.join(" ")}}`;
+  });
+
+  return `  overrides: ${parts.join(" ")}`;
+}
+
+export function inspect(graph: AppGraph, metrics?: readonly string[]): string {
   const lines: string[] = [];
+  const theme = graph.theme;
+  const navigation = graph.navigation;
 
   lines.push(`graph ${graph.id} v${graph.version} "${graph.name}" domain=${graph.domain}`);
 
@@ -153,8 +242,38 @@ export function inspect(graph: AppGraph): string {
   for (const block of graph.dashboardBlocks) {
     const { x, y, w, h } = block.position;
     const entityPart = block.entityId === undefined ? "" : ` entity=${block.entityId}`;
-    const metricPart = block.metricKey === undefined ? "" : ` metric=${block.metricKey}`;
-    lines.push(`- ${block.id} ${block.type}${entityPart}${metricPart} at ${x},${y} ${w}x${h}`);
+    const metricKey = blockMetricKey(block);
+    const metricPart = metricKey === undefined ? "" : ` metric=${metricKey}`;
+    const configPart = formatConfig(block.config as Record<string, unknown>);
+    lines.push(
+      `- ${block.id} ${block.type} "${block.title}"${entityPart}${metricPart} at ${x},${y} ${w}x${h}${configPart}`,
+    );
+  }
+
+  lines.push(...renderCanvasMap(graph));
+
+  lines.push(
+    `theme: bg=${theme.background} surface=${theme.surface} surfaceAlt=${theme.surfaceAlt} border=${theme.border} text=${theme.text} muted=${theme.textMuted} accent=${theme.accent} danger=${theme.danger} warning=${theme.warning} success=${theme.success} radius=${theme.radius} density=${theme.density}`,
+  );
+
+  lines.push(
+    `navigation: brand="${navigation.brandTitle}" sidebar=${navigation.sidebarPosition} visible=${String(navigation.sidebarVisible)}`,
+  );
+  for (const item of navigation.items) {
+    const target = item.targetType === "entity" ? `entity:${item.entityId ?? "?"}` : "dashboard";
+    const badge =
+      item.badgeEntityId === undefined
+        ? ""
+        : ` badge=${item.badgeEntityId}${item.badgeStatus === undefined ? "" : `:${item.badgeStatus}`}`;
+    lines.push(`- nav_${item.id} "${item.label}" icon=${item.icon} -> ${target}${badge}`);
+  }
+
+  const registered = [...registeredRuneIds(graph)].join(" ");
+  lines.push(`surfaces registered: ${registered}`);
+  lines.push(renderSurfaceOverrides(graph));
+
+  if (metrics !== undefined && metrics.length > 0) {
+    lines.push(`metrics: ${metrics.join(", ")}`);
   }
 
   return lines.join("\n");
@@ -202,8 +321,8 @@ function checkAddField(
 
   const errors = validateFieldDefinition(op.field, `${path}.field`);
   const existingRecords = recordCounts.get(op.entityId) ?? 0;
-  const breaksExistingRecords =
-    op.field.required && op.field.defaultValue === undefined && existingRecords > 0;
+  const needsDefault = op.field.required && op.field.defaultValue === undefined;
+  const breaksExistingRecords = needsDefault && existingRecords > 0;
 
   if (breaksExistingRecords) {
     const message = `Required field "${op.entityId}.${op.field.id}" needs a defaultValue because ${existingRecords} existing records would become invalid`;
@@ -238,6 +357,7 @@ function checkUpdateBlock(
   graph: AppGraph,
   op: Extract<GraphOp, { op: "update_dashboard_block" }>,
   path: string,
+  knownMetrics?: readonly string[],
 ): OpCheck {
   const block = findBlock(graph, op.blockId);
 
@@ -246,9 +366,23 @@ function checkUpdateBlock(
     return { errors: [missingIssue("block_missing", message, path)], warnings: [] };
   }
 
-  const updatedBlock = { ...block, ...op.changes };
-  const errors = validateBlock(graph, updatedBlock, graph.dashboardBlocks, path);
+  const merged: unknown = { ...block, ...op.changes };
+  const parsed = DashboardBlockDefSchema.safeParse(merged);
 
+  if (!parsed.success) {
+    const errors = parsed.error.issues.map((issue) => {
+      const issuePath = [path, ...issue.path.map(String)].join(".");
+      return createIssue(
+        "schema",
+        "invalid_block_config",
+        `${issuePath}: ${issue.message}`,
+        issuePath,
+      );
+    });
+    return { errors, warnings: [] };
+  }
+
+  const errors = validateBlock(graph, parsed.data, graph.dashboardBlocks, path, knownMetrics);
   return { errors, warnings: [] };
 }
 
@@ -268,11 +402,105 @@ function checkRemoveBlock(
   return { errors: [], warnings: [createIssue("layout", "block_removed", message, path)] };
 }
 
+function checkUpdateTheme(
+  graph: AppGraph,
+  op: Extract<GraphOp, { op: "update_theme" }>,
+  path: string,
+): OpCheck {
+  const nextTheme: Theme = { ...graph.theme, ...op.changes };
+
+  return { errors: validateTheme(nextTheme, `${path}.changes`), warnings: [] };
+}
+
+function applyNavigationOp(
+  navigation: Navigation,
+  op: Extract<GraphOp, { op: "update_navigation" }>,
+) {
+  const next: Navigation = {
+    ...navigation,
+    brandTitle: op.brandTitle ?? navigation.brandTitle,
+    sidebarVisible: op.sidebarVisible ?? navigation.sidebarVisible,
+    sidebarPosition: op.sidebarPosition ?? navigation.sidebarPosition,
+    items: navigation.items.map((item) => ({ ...item })),
+  };
+
+  if (op.addItems !== undefined) {
+    next.items.push(...op.addItems.map((item) => ({ ...item })));
+  }
+
+  if (op.updateItems !== undefined) {
+    for (const update of op.updateItems) {
+      next.items = next.items.map((item) => {
+        if (item.id !== update.id) {
+          return item;
+        }
+        return { ...item, ...update.changes };
+      });
+    }
+  }
+
+  if (op.removeItemIds !== undefined) {
+    next.items = next.items.filter((item) => !op.removeItemIds?.includes(item.id));
+  }
+
+  return next;
+}
+
+function checkUpdateNavigation(
+  graph: AppGraph,
+  op: Extract<GraphOp, { op: "update_navigation" }>,
+  path: string,
+): OpCheck {
+  const errors: VerifyIssue[] = [];
+
+  for (const update of op.updateItems ?? []) {
+    if (findNavItem(graph, update.id) === undefined) {
+      const message = `Cannot update unknown nav item "${update.id}"`;
+      errors.push(missingIssue("nav_item_missing", message, path));
+    }
+  }
+
+  for (const itemId of op.removeItemIds ?? []) {
+    if (findNavItem(graph, itemId) === undefined) {
+      const message = `Cannot remove unknown nav item "${itemId}"`;
+      errors.push(missingIssue("nav_item_missing", message, path));
+    }
+  }
+
+  if (errors.length > 0) {
+    return { errors, warnings: [] };
+  }
+
+  const nextNavigation = applyNavigationOp(graph.navigation, op);
+  const scratchGraph: AppGraph = { ...graph, navigation: nextNavigation };
+
+  return { errors: validateNavigation(scratchGraph, `${path}.navigation`), warnings: [] };
+}
+
+function checkUpdateSurface(
+  graph: AppGraph,
+  op: Extract<GraphOp, { op: "update_surface" }>,
+  path: string,
+): OpCheck {
+  const registered = registeredRuneIds(graph);
+
+  if (!registered.has(op.targetRuneId)) {
+    const message = `Surface "${op.targetRuneId}" is not a registered rune id; use one of the ids listed in inspect()`;
+    return {
+      errors: [createIssue("surfaces", "surface_not_registered", message, path)],
+      warnings: [],
+    };
+  }
+
+  return EMPTY_CHECK;
+}
+
 function checkOp(
   graph: AppGraph,
   op: GraphOp,
   recordCounts: Map<string, number>,
   path: string,
+  knownMetrics?: readonly string[],
 ): OpCheck {
   switch (op.op) {
     case "add_entity": {
@@ -305,14 +533,23 @@ function checkOp(
         return { errors: [duplicateIssue("block", op.block.id, path)], warnings: [] };
       }
       const blockPath = `${path}.block`;
-      const errors = validateBlock(graph, op.block, graph.dashboardBlocks, blockPath);
+      const errors = validateBlock(graph, op.block, graph.dashboardBlocks, blockPath, knownMetrics);
       return { errors, warnings: [] };
     }
     case "update_dashboard_block": {
-      return checkUpdateBlock(graph, op, path);
+      return checkUpdateBlock(graph, op, path, knownMetrics);
     }
     case "remove_dashboard_block": {
       return checkRemoveBlock(graph, op, path);
+    }
+    case "update_theme": {
+      return checkUpdateTheme(graph, op, path);
+    }
+    case "update_navigation": {
+      return checkUpdateNavigation(graph, op, path);
+    }
+    case "update_surface": {
+      return checkUpdateSurface(graph, op, path);
     }
   }
 }
@@ -351,12 +588,28 @@ function applyOp(graph: AppGraph, op: GraphOp): void {
         if (block.id !== op.blockId) {
           return block;
         }
-        return { ...block, ...changes };
+        return { ...block, ...changes } as DashboardBlockDef;
       });
       return;
     }
     case "remove_dashboard_block": {
       graph.dashboardBlocks = graph.dashboardBlocks.filter((block) => block.id !== op.blockId);
+      return;
+    }
+    case "update_theme": {
+      graph.theme = { ...graph.theme, ...structuredClone(op.changes) };
+      return;
+    }
+    case "update_navigation": {
+      graph.navigation = applyNavigationOp(graph.navigation, op);
+      return;
+    }
+    case "update_surface": {
+      const existing = graph.surfaces[op.targetRuneId] ?? {};
+      graph.surfaces = {
+        ...graph.surfaces,
+        [op.targetRuneId]: { ...existing, ...structuredClone(op.changes) },
+      };
       return;
     }
   }
@@ -435,6 +688,7 @@ function simulate(
   graph: AppGraph,
   rawDiff: unknown,
   existingRecords: readonly StoredRecord[],
+  knownMetrics?: readonly string[],
 ): Simulation {
   const parsed = AtomicGraphDiffSchema.safeParse(rawDiff);
 
@@ -446,7 +700,7 @@ function simulate(
     return schemaFailure(errors);
   }
 
-  const baseIssues = validateGraph(graph);
+  const baseIssues = validateGraph(graph, knownMetrics);
   if (baseIssues.length > 0) {
     const errors = baseIssues.map((baseIssue) => {
       const message = `Current graph is invalid: ${baseIssue.message}`;
@@ -462,7 +716,7 @@ function simulate(
   const warnings: VerifyIssue[] = [];
 
   diff.ops.forEach((op, opIndex) => {
-    const opCheck = checkOp(candidate, op, recordCounts, `ops[${opIndex}]`);
+    const opCheck = checkOp(candidate, op, recordCounts, `ops[${opIndex}]`, knownMetrics);
     const opErrors = opCheck.errors.map((error) => ({ ...error, opIndex }));
     const opWarnings = opCheck.warnings.map((warning) => ({ ...warning, opIndex }));
 
@@ -475,7 +729,7 @@ function simulate(
   });
 
   if (errors.length === 0) {
-    errors.push(...validateGraph(candidate));
+    errors.push(...validateGraph(candidate, knownMetrics));
     errors.push(...checkReversible(graph, candidate));
     warnings.push(...findInvisibleEntities(graph, candidate));
   }
@@ -492,17 +746,18 @@ export function verify(
   graph: AppGraph,
   diff: unknown,
   existingRecords: readonly StoredRecord[] = [],
+  knownMetrics?: readonly string[],
 ): VerifyResult {
-  const simulation = simulate(graph, diff, existingRecords);
-  return simulation.result;
+  return simulate(graph, diff, existingRecords, knownMetrics).result;
 }
 
 export function apply(
   graph: AppGraph,
   diff: unknown,
   existingRecords: readonly StoredRecord[] = [],
+  knownMetrics?: readonly string[],
 ): ApplyResult {
-  const simulation = simulate(graph, diff, existingRecords);
+  const simulation = simulate(graph, diff, existingRecords, knownMetrics);
 
   if (simulation.candidate === null || simulation.diff === null) {
     return { ok: false, verification: simulation.result };
@@ -526,7 +781,7 @@ export function rollback(history: readonly GraphVersion[], targetVersion: number
   const target = sortedHistory.find((entry) => entry.version === targetVersion);
 
   if (target === undefined) {
-    const message = `Version ${targetVersion} is not in the active history`;
+    const message = `Version ${targetVersion} is not in the history`;
     return { ok: false, code: "unknown_version", message };
   }
 
@@ -535,11 +790,11 @@ export function rollback(history: readonly GraphVersion[], targetVersion: number
     return { ok: false, code: "already_current", message };
   }
 
-  const discardedVersions = sortedHistory
-    .filter((entry) => entry.version > targetVersion)
-    .map((entry) => entry.version);
+  const newVersion = currentVersion + 1;
+  const restored = structuredClone(target.graph);
+  restored.version = newVersion;
 
-  return { ok: true, graph: structuredClone(target.graph), discardedVersions };
+  return { ok: true, graph: restored, targetVersion, newVersion };
 }
 
 export function computeNextState(
@@ -558,17 +813,25 @@ export function computeNextState(
   return nextState;
 }
 
-function isGuardViolated(guard: Guard, current: RecordData, nextState: RecordData): boolean {
+function isGuardViolated(
+  guard: Guard,
+  action: ActionDef | undefined,
+  current: RecordData,
+  nextState: RecordData,
+): boolean {
   switch (guard.type) {
-    case "require_field": {
-      const value = nextState[guard.field];
-      return value === undefined || value === null;
-    }
     case "require_non_empty": {
       return isEmptyValue(nextState[guard.field]);
     }
     case "forbid_when": {
-      return current[guard.field] === guard.equals;
+      const isActionTarget = action?.targetField === guard.field;
+      const forbiddenNow = current[guard.field] === guard.equals;
+
+      if (isActionTarget) {
+        return forbiddenNow;
+      }
+
+      return forbiddenNow || nextState[guard.field] === guard.equals;
     }
     case "numeric_compare": {
       const value = nextState[guard.field];
@@ -589,7 +852,7 @@ function collectViolations(
   const violations: GuardViolation[] = [];
 
   action.guards.forEach((guard, guardIndex) => {
-    if (!isGuardViolated(guard, currentState, nextState)) {
+    if (!isGuardViolated(guard, action, currentState, nextState)) {
       return;
     }
 
@@ -614,6 +877,50 @@ export function evaluateGuards(
   const violations = collectViolations(action, record, nextState);
 
   return { ok: violations.length === 0, violations, nextState };
+}
+
+function actionRelevantFields(action: ActionDef): Set<string> {
+  const fields = new Set<string>(action.guards.map((guard) => guard.field));
+
+  if (action.targetField !== undefined) {
+    fields.add(action.targetField);
+  }
+
+  return fields;
+}
+
+function payloadTouchesAction(action: ActionDef, payload: RecordData): boolean {
+  const touched = new Set(Object.keys(payload));
+  const relevant = actionRelevantFields(action);
+
+  return [...touched].some((field) => relevant.has(field));
+}
+
+function findWriteActions(graph: AppGraph, write: RecordWrite): ActionDef[] {
+  const entityActions = graph.actions.filter((action) => action.entityId === write.entityId);
+  const candidates: ActionDef[] = [];
+
+  if (write.action !== undefined) {
+    candidates.push(write.action);
+  }
+
+  for (const action of entityActions) {
+    if (action.id === write.action?.id) {
+      continue;
+    }
+
+    const appliesToCreate = write.current === null && action.mutationType === "create";
+    const appliesToUpdate =
+      write.current !== null &&
+      action.mutationType === "update" &&
+      payloadTouchesAction(action, write.payload);
+
+    if (appliesToCreate || appliesToUpdate) {
+      candidates.push(action);
+    }
+  }
+
+  return candidates;
 }
 
 function findReachedTransitions(
@@ -642,13 +949,18 @@ function findReachedTransitions(
 export function evaluateWriteGuards(graph: AppGraph, write: RecordWrite): GuardEvaluation {
   const nextState = computeNextState(write.action, write.current, write.payload);
   const violations: GuardViolation[] = [];
-
-  if (write.action !== undefined) {
-    violations.push(...collectViolations(write.action, write.current, nextState));
-  }
+  const enforced = [...findWriteActions(graph, write)];
 
   for (const transition of findReachedTransitions(graph, write, nextState)) {
-    violations.push(...collectViolations(transition, write.current, nextState));
+    const alreadyEnforced = enforced.some((action) => action.id === transition.id);
+
+    if (!alreadyEnforced) {
+      enforced.push(transition);
+    }
+  }
+
+  for (const action of enforced) {
+    violations.push(...collectViolations(action, write.current, nextState));
   }
 
   return { ok: violations.length === 0, violations, nextState };

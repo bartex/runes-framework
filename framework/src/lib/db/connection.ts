@@ -5,8 +5,12 @@ import Database from "better-sqlite3";
 export type RunesDatabase = Database.Database;
 
 export const IN_MEMORY_DATABASE = ":memory:";
+export const BUSY_TIMEOUT_MS = 5_000;
+export const SCHEMA_VERSION = 2;
 
 const DEFAULT_DATABASE_PATH = path.join(process.cwd(), "data", "runes.sqlite");
+
+const TABLE_NAMES = ["telemetry_points", "records", "graph_versions", "sessions"] as const;
 
 const SCHEMA_SQL = `
 CREATE TABLE IF NOT EXISTS sessions (
@@ -20,16 +24,12 @@ CREATE TABLE IF NOT EXISTS graph_versions (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   session_id TEXT NOT NULL REFERENCES sessions (id) ON DELETE CASCADE,
   version INTEGER NOT NULL,
-  status TEXT NOT NULL CHECK (status IN ('active', 'rolled_back')),
   graph_json TEXT NOT NULL,
   diff_json TEXT,
+  summary TEXT NOT NULL,
   created_at TEXT NOT NULL,
-  rolled_back_at TEXT
+  UNIQUE (session_id, version)
 );
-
-CREATE UNIQUE INDEX IF NOT EXISTS graph_versions_active_version
-  ON graph_versions (session_id, version)
-  WHERE status = 'active';
 
 CREATE TABLE IF NOT EXISTS records (
   session_id TEXT NOT NULL REFERENCES sessions (id) ON DELETE CASCADE,
@@ -57,6 +57,35 @@ CREATE INDEX IF NOT EXISTS telemetry_by_metric
   ON telemetry_points (session_id, metric_key, ts);
 `;
 
+interface TableInfoRow {
+  name: string;
+}
+
+function readColumns(database: RunesDatabase, table: string): string[] {
+  const rows = database.prepare(`PRAGMA table_info(${table})`).all() as TableInfoRow[];
+
+  return rows.map((row) => row.name);
+}
+
+function dropLegacyTables(database: RunesDatabase): void {
+  for (const table of TABLE_NAMES) {
+    database.exec(`DROP TABLE IF EXISTS ${table}`);
+  }
+}
+
+function migrate(database: RunesDatabase): void {
+  const existingColumns = readColumns(database, "graph_versions");
+  const isLegacySchema = existingColumns.includes("status");
+
+  if (isLegacySchema) {
+    console.warn("[runes] rebuilding the local database: day 1 schema is not compatible");
+    dropLegacyTables(database);
+  }
+
+  database.exec(SCHEMA_SQL);
+  database.pragma(`user_version = ${SCHEMA_VERSION}`);
+}
+
 export function openDatabase(filePath: string): RunesDatabase {
   if (filePath !== IN_MEMORY_DATABASE) {
     const directory = path.dirname(filePath);
@@ -66,7 +95,8 @@ export function openDatabase(filePath: string): RunesDatabase {
   const database = new Database(filePath);
   database.pragma("journal_mode = WAL");
   database.pragma("foreign_keys = ON");
-  database.exec(SCHEMA_SQL);
+  database.pragma(`busy_timeout = ${BUSY_TIMEOUT_MS}`);
+  migrate(database);
 
   return database;
 }

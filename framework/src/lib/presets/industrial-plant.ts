@@ -196,6 +196,39 @@ export const industrialPlantGraph = AppGraphSchema.parse({
       config: {},
     },
   ],
+  theme: {
+    background: "#0b0f14",
+    surface: "#121821",
+    surfaceAlt: "#182230",
+    border: "#253041",
+    text: "#e8eef7",
+    textMuted: "#9aa8bd",
+    accent: "#38bdf8",
+    danger: "#f87171",
+    warning: "#fbbf24",
+    success: "#4ade80",
+    radius: "md",
+    density: "comfortable",
+  },
+  navigation: {
+    brandTitle: "Runes Plant Ops",
+    sidebarVisible: true,
+    sidebarPosition: "left",
+    items: [
+      { id: "overview", label: "Overview", icon: "gauge", targetType: "dashboard" },
+      { id: "assets", label: "Assets", icon: "box", targetType: "entity", entityId: "asset" },
+      {
+        id: "alarms",
+        label: "Alarms",
+        icon: "bell",
+        targetType: "entity",
+        entityId: "alarm",
+        badgeEntityId: "alarm",
+        badgeStatus: "open",
+      },
+    ],
+  },
+  surfaces: {},
 });
 
 const metricProfiles: MetricProfile[] = [

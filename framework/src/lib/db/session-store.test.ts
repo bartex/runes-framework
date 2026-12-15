@@ -5,11 +5,10 @@ import { apply } from "@/lib/runes/engine";
 import { IN_MEMORY_DATABASE, openDatabase, type RunesDatabase } from "./connection";
 import { getRecord, insertRecord, listRecords } from "./record-store";
 import {
-  commitGraphVersion,
+  appendGraphVersion,
   ensureSession,
-  getActiveHistory,
+  getHistory,
   loadSessionState,
-  markVersionsRolledBack,
   resetSession,
   VersionConflictError,
 } from "./session-store";
@@ -20,7 +19,7 @@ const SEED_RECORD_COUNT = 6;
 
 let database: RunesDatabase;
 
-function commitWorkOrders(sessionId: string): void {
+function appendWorkOrders(sessionId: string): void {
   const state = loadSessionState(database, sessionId);
   const result = apply(state.graph, workOrdersDiff, state.records);
 
@@ -28,7 +27,7 @@ function commitWorkOrders(sessionId: string): void {
     throw new Error("work order diff should apply");
   }
 
-  commitGraphVersion(database, sessionId, result.graph, result.diff);
+  appendGraphVersion(database, sessionId, result.graph, result.diff, result.diff.summary);
 }
 
 beforeEach(() => {
@@ -46,7 +45,9 @@ describe("session store", () => {
 
     expect(created).toBe(true);
     expect(state.graph.version).toBe(1);
-    expect(state.history).toEqual([{ version: 1, summary: null, createdAt: expect.any(String) }]);
+    expect(state.history).toEqual([
+      { version: 1, summary: "Seed graph", createdAt: expect.any(String) },
+    ]);
     expect(state.records).toHaveLength(SEED_RECORD_COUNT);
     expect(state.telemetry.length).toBeGreaterThan(0);
   });
@@ -63,7 +64,7 @@ describe("session store", () => {
     ensureSession(database, SESSION_A, industrialPlantPreset);
     ensureSession(database, SESSION_B, industrialPlantPreset);
 
-    commitWorkOrders(SESSION_A);
+    appendWorkOrders(SESSION_A);
     insertRecord(
       database,
       SESSION_A,
@@ -80,8 +81,8 @@ describe("session store", () => {
   it("reset brings one session back to a fresh v1 and leaves others alone", () => {
     ensureSession(database, SESSION_A, industrialPlantPreset);
     ensureSession(database, SESSION_B, industrialPlantPreset);
-    commitWorkOrders(SESSION_A);
-    commitWorkOrders(SESSION_B);
+    appendWorkOrders(SESSION_A);
+    appendWorkOrders(SESSION_B);
     insertRecord(database, SESSION_A, { id: "extra", entityId: "alarm", data: {} }, new Date());
 
     resetSession(database, SESSION_A, industrialPlantPreset);
@@ -93,39 +94,40 @@ describe("session store", () => {
     expect(loadSessionState(database, SESSION_B).graph.version).toBe(2);
   });
 
-  it("refuses a commit that does not follow the current version", () => {
+  it("keeps version numbers unique per session", () => {
     ensureSession(database, SESSION_A, industrialPlantPreset);
-    commitWorkOrders(SESSION_A);
+    appendWorkOrders(SESSION_A);
 
     const staleGraph = { ...industrialPlantPreset.graph, version: 2 };
-    const diff = { summary: "stale", ops: [] };
-    expect(() => commitGraphVersion(database, SESSION_A, staleGraph, diff)).toThrow(
+    const staleDiff = { summary: "stale", ops: [] };
+
+    expect(() => appendGraphVersion(database, SESSION_A, staleGraph, staleDiff, "stale")).toThrow(
       VersionConflictError,
     );
   });
 
-  it("rolled back versions leave the active history but stay stored", () => {
+  it("refuses a commit prepared against an older version", () => {
     ensureSession(database, SESSION_A, industrialPlantPreset);
-    commitWorkOrders(SESSION_A);
+    appendWorkOrders(SESSION_A);
 
-    markVersionsRolledBack(database, SESSION_A, [2]);
+    const nextGraph = { ...industrialPlantPreset.graph, version: 3 };
+    const nextDiff = { summary: "next", ops: [] };
 
-    const versions = getActiveHistory(database, SESSION_A).map((entry) => entry.version);
-    const storedRows = database
-      .prepare("SELECT COUNT(*) AS total FROM graph_versions WHERE session_id = ?")
-      .get(SESSION_A) as { total: number };
-
-    expect(versions).toEqual([1]);
-    expect(storedRows.total).toBe(2);
+    expect(() => appendGraphVersion(database, SESSION_A, nextGraph, nextDiff, "next", 1)).toThrow(
+      VersionConflictError,
+    );
   });
 
-  it("lets a new version 2 follow a rolled back version 2", () => {
+  it("rolls back by appending a new version, so history only grows", () => {
     ensureSession(database, SESSION_A, industrialPlantPreset);
-    commitWorkOrders(SESSION_A);
-    markVersionsRolledBack(database, SESSION_A, [2]);
+    appendWorkOrders(SESSION_A);
 
-    commitWorkOrders(SESSION_A);
+    const history = getHistory(database, SESSION_A);
+    const restored = { ...history[0].graph, version: 3 };
+    appendGraphVersion(database, SESSION_A, restored, null, "Rollback to v1");
 
-    expect(loadSessionState(database, SESSION_A).graph.version).toBe(2);
+    const after = getHistory(database, SESSION_A);
+    expect(after.map((entry) => entry.version)).toEqual([1, 2, 3]);
+    expect(after[2].graph.entities.some((entity) => entity.id === "work_order")).toBe(false);
   });
 });

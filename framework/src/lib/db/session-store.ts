@@ -13,12 +13,11 @@ import { insertRecord, insertTelemetry, listRecords, listTelemetry } from "./rec
 
 export interface VersionSummary {
   version: number;
-  summary: string | null;
+  summary: string;
   createdAt: string;
 }
 
 export interface SessionState {
-  sessionId: string;
   presetId: string;
   graph: AppGraph;
   history: VersionSummary[];
@@ -35,6 +34,7 @@ interface GraphVersionRow {
   version: number;
   graph_json: string;
   diff_json: string | null;
+  summary: string;
   created_at: string;
 }
 
@@ -46,9 +46,12 @@ export class SessionNotFoundError extends Error {
 }
 
 export class VersionConflictError extends Error {
+  readonly currentVersion: number;
+
   constructor(expectedVersion: number, actualVersion: number) {
     super(`Expected graph version ${expectedVersion} but the session is at ${actualVersion}`);
     this.name = "VersionConflictError";
+    this.currentVersion = actualVersion;
   }
 }
 
@@ -72,7 +75,13 @@ function toGraphVersion(row: GraphVersionRow): GraphVersion {
     diff = AtomicGraphDiffSchema.parse(rawDiff);
   }
 
-  return { version: row.version, graph, diff, createdAt: row.created_at };
+  return {
+    version: row.version,
+    graph,
+    diff,
+    summary: row.summary,
+    createdAt: row.created_at,
+  };
 }
 
 function insertGraphVersion(
@@ -80,16 +89,17 @@ function insertGraphVersion(
   sessionId: string,
   graph: AppGraph,
   diff: AtomicGraphDiff | null,
+  summary: string,
   now: Date,
 ): void {
   const statement = database.prepare(`
-    INSERT INTO graph_versions (session_id, version, status, graph_json, diff_json, created_at)
-    VALUES (?, ?, 'active', ?, ?, ?)
+    INSERT INTO graph_versions (session_id, version, graph_json, diff_json, summary, created_at)
+    VALUES (?, ?, ?, ?, ?, ?)
   `);
   const graphJson = JSON.stringify(graph);
   const diffJson = diff === null ? null : JSON.stringify(diff);
 
-  statement.run(sessionId, graph.version, graphJson, diffJson, now.toISOString());
+  statement.run(sessionId, graph.version, graphJson, diffJson, summary, now.toISOString());
 }
 
 function seedSession(database: RunesDatabase, sessionId: string, preset: Preset, now: Date): void {
@@ -101,7 +111,7 @@ function seedSession(database: RunesDatabase, sessionId: string, preset: Preset,
   `);
 
   insertSession.run(sessionId, preset.id, timestamp, timestamp);
-  insertGraphVersion(database, sessionId, preset.graph, null, now);
+  insertGraphVersion(database, sessionId, preset.graph, null, "Seed graph", now);
 
   for (const record of seed.records) {
     insertRecord(database, sessionId, record, now);
@@ -147,12 +157,11 @@ export function resetSession(
   reset();
 }
 
-export function getActiveHistory(database: RunesDatabase, sessionId: string): GraphVersion[] {
+export function getHistory(database: RunesDatabase, sessionId: string): GraphVersion[] {
   const statement = database.prepare<[string], GraphVersionRow>(`
-    SELECT version, graph_json, diff_json, created_at
+    SELECT version, graph_json, diff_json, summary, created_at
     FROM graph_versions
     WHERE session_id = ?
-      AND status = 'active'
     ORDER BY version
   `);
   const rows = statement.all(sessionId);
@@ -161,8 +170,7 @@ export function getActiveHistory(database: RunesDatabase, sessionId: string): Gr
 }
 
 export function getCurrentVersion(database: RunesDatabase, sessionId: string): GraphVersion {
-  const history = getActiveHistory(database, sessionId);
-  const current = history.at(-1);
+  const current = getHistory(database, sessionId).at(-1);
 
   if (current === undefined) {
     throw new SessionNotFoundError(sessionId);
@@ -171,48 +179,30 @@ export function getCurrentVersion(database: RunesDatabase, sessionId: string): G
   return current;
 }
 
-export function commitGraphVersion(
+export function appendGraphVersion(
   database: RunesDatabase,
   sessionId: string,
   graph: AppGraph,
-  diff: AtomicGraphDiff,
+  diff: AtomicGraphDiff | null,
+  summary: string,
+  expectedVersion?: number,
   now: Date = new Date(),
 ): void {
-  const commit = database.transaction(() => {
+  const append = database.transaction(() => {
     const current = getCurrentVersion(database, sessionId);
-    const expectedVersion = graph.version - 1;
 
-    if (current.version !== expectedVersion) {
+    if (expectedVersion !== undefined && current.version !== expectedVersion) {
       throw new VersionConflictError(expectedVersion, current.version);
     }
 
-    insertGraphVersion(database, sessionId, graph, diff, now);
-  });
-
-  commit();
-}
-
-export function markVersionsRolledBack(
-  database: RunesDatabase,
-  sessionId: string,
-  versions: readonly number[],
-  now: Date = new Date(),
-): void {
-  const statement = database.prepare(`
-    UPDATE graph_versions
-    SET status = 'rolled_back',
-        rolled_back_at = ?
-    WHERE session_id = ?
-      AND version = ?
-      AND status = 'active'
-  `);
-  const markAll = database.transaction(() => {
-    for (const version of versions) {
-      statement.run(now.toISOString(), sessionId, version);
+    if (graph.version !== current.version + 1) {
+      throw new VersionConflictError(current.version + 1, graph.version);
     }
+
+    insertGraphVersion(database, sessionId, graph, diff, summary, now);
   });
 
-  markAll();
+  append();
 }
 
 export function loadSessionState(database: RunesDatabase, sessionId: string): SessionState {
@@ -222,7 +212,7 @@ export function loadSessionState(database: RunesDatabase, sessionId: string): Se
     throw new SessionNotFoundError(sessionId);
   }
 
-  const history = getActiveHistory(database, sessionId);
+  const history = getHistory(database, sessionId);
   const current = history.at(-1);
 
   if (current === undefined) {
@@ -231,12 +221,11 @@ export function loadSessionState(database: RunesDatabase, sessionId: string): Se
 
   const versionSummaries = history.map((entry) => ({
     version: entry.version,
-    summary: entry.diff?.summary ?? null,
+    summary: entry.summary,
     createdAt: entry.createdAt,
   }));
 
   return {
-    sessionId,
     presetId: session.preset_id,
     graph: current.graph,
     history: versionSummaries,

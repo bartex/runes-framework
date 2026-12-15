@@ -9,39 +9,34 @@ import { POST as resetRoute } from "./session/reset/route";
 import { GET as sessionRoute } from "./session/route";
 
 const BASE_URL = "http://localhost:3000";
+const TEST_SESSION = "44444444-4444-4444-8444-444444444444";
 
-function jsonRequest(path: string, sessionId: string, body: unknown): NextRequest {
+function jsonRequest(path: string, body: unknown, headers: Record<string, string> = {}) {
   return new NextRequest(`${BASE_URL}${path}`, {
     method: "POST",
-    headers: { "content-type": "application/json", [SESSION_HEADER]: sessionId },
+    headers: { "content-type": "application/json", ...headers },
     body: JSON.stringify(body),
   });
 }
 
-async function startSession(): Promise<string> {
-  const response = await sessionRoute(new NextRequest(`${BASE_URL}/api/session`));
-  const sessionId = response.headers.get(SESSION_HEADER);
-
-  if (sessionId === null) {
-    throw new Error("session header missing");
-  }
-
-  return sessionId;
+function sessionHeaders(sessionId: string): Record<string, string> {
+  return { [SESSION_HEADER]: sessionId };
 }
 
-describe("API routes", () => {
-  it("creates a session cookie on the first visit", async () => {
+describe("session isolation over HTTP", () => {
+  it("issues an httpOnly cookie on the first visit", async () => {
     const response = await sessionRoute(new NextRequest(`${BASE_URL}/api/session`));
     const body = await response.json();
 
     expect(response.status).toBe(200);
     expect(response.cookies.get(SESSION_COOKIE)?.httpOnly).toBe(true);
+    expect(body).not.toHaveProperty("sessionId");
     expect(body.graph.version).toBe(1);
   });
 
-  it("ignores a forged session id and starts a fresh session", async () => {
+  it("ignores a forged header and starts a fresh session", async () => {
     const request = new NextRequest(`${BASE_URL}/api/session`, {
-      headers: { [SESSION_HEADER]: "../../etc/passwd" },
+      headers: sessionHeaders("../../etc/passwd"),
     });
     const response = await sessionRoute(request);
 
@@ -49,11 +44,22 @@ describe("API routes", () => {
     expect(response.cookies.get(SESSION_COOKIE)).toBeDefined();
   });
 
-  it("returns 400 for a body that is not JSON", async () => {
-    const sessionId = await startSession();
+  it("prefers the cookie over a conflicting header", async () => {
+    const request = new NextRequest(`${BASE_URL}/api/session`, {
+      headers: {
+        ...sessionHeaders("55555555-5555-4555-8555-555555555555"),
+        cookie: `${SESSION_COOKIE}=${TEST_SESSION}`,
+      },
+    });
+    const response = await sessionRoute(request);
+
+    expect(response.headers.get(SESSION_HEADER)).toBe(TEST_SESSION);
+  });
+
+  it("rejects a body that is not JSON", async () => {
     const request = new NextRequest(`${BASE_URL}/api/graph/apply`, {
       method: "POST",
-      headers: { [SESSION_HEADER]: sessionId },
+      headers: { ...sessionHeaders(TEST_SESSION), "content-type": "application/json" },
       body: "{not json",
     });
     const response = await applyRoute(request);
@@ -61,36 +67,69 @@ describe("API routes", () => {
     expect(response.status).toBe(400);
   });
 
-  it("runs the hero flow over HTTP with the guard returning 422", async () => {
-    const sessionId = await startSession();
+  it("rejects a body without a JSON content type", async () => {
+    const request = new NextRequest(`${BASE_URL}/api/graph/apply`, {
+      method: "POST",
+      headers: { ...sessionHeaders(TEST_SESSION), "content-type": "text/plain" },
+      body: JSON.stringify({ diff: workOrdersDiff }),
+    });
+    const response = await applyRoute(request);
 
+    expect(response.status).toBe(415);
+  });
+
+  it("rejects a body over 256 KB", async () => {
+    const padding = "x".repeat(300 * 1024);
+    const request = new NextRequest(`${BASE_URL}/api/graph/apply`, {
+      method: "POST",
+      headers: { ...sessionHeaders(TEST_SESSION), "content-type": "application/json" },
+      body: JSON.stringify({ diff: workOrdersDiff, padding }),
+    });
+    const response = await applyRoute(request);
+
+    expect(response.status).toBe(413);
+  });
+});
+
+describe("hero flow over HTTP", () => {
+  it("applies the diff, opens a work order and blocks closing it without a root cause", async () => {
     const applyResponse = await applyRoute(
-      jsonRequest("/api/graph/apply", sessionId, { diff: workOrdersDiff, expectedVersion: 1 }),
+      jsonRequest(
+        "/api/graph/apply",
+        { diff: workOrdersDiff, expectedVersion: 1 },
+        sessionHeaders(TEST_SESSION),
+      ),
     );
     expect(applyResponse.status).toBe(200);
 
-    const openRequest = jsonRequest("/api/actions/open_work_order", sessionId, {
-      payload: { title: "Inspect T1", alarm_id: CRITICAL_TURBINE_ALARM_ID },
-    });
-    const openResponse = await runActionRoute(openRequest, {
-      params: Promise.resolve({ actionId: "open_work_order" }),
-    });
+    const openResponse = await runActionRoute(
+      jsonRequest(
+        "/api/actions/open_work_order",
+        { payload: { title: "Inspect T1", alarm_id: CRITICAL_TURBINE_ALARM_ID } },
+        sessionHeaders(TEST_SESSION),
+      ),
+      { params: Promise.resolve({ actionId: "open_work_order" }) },
+    );
     const opened = await openResponse.json();
     expect(openResponse.status).toBe(200);
 
-    const closeRequest = jsonRequest("/api/actions/close_work_order", sessionId, {
-      recordId: opened.record.id,
-    });
-    const closeResponse = await runActionRoute(closeRequest, {
-      params: Promise.resolve({ actionId: "close_work_order" }),
-    });
+    const closeResponse = await runActionRoute(
+      jsonRequest(
+        "/api/actions/close_work_order",
+        { recordId: opened.record.id },
+        sessionHeaders(TEST_SESSION),
+      ),
+      { params: Promise.resolve({ actionId: "close_work_order" }) },
+    );
     const closeBody = await closeResponse.json();
 
     expect(closeResponse.status).toBe(422);
     expect(closeBody.error.code).toBe("guard_violation");
     expect(closeBody.error.details[0].message).toBe("Root cause is required to close a work order");
 
-    const resetResponse = await resetRoute(jsonRequest("/api/session/reset", sessionId, {}));
+    const resetResponse = await resetRoute(
+      jsonRequest("/api/session/reset", {}, sessionHeaders(TEST_SESSION)),
+    );
     const resetBody = await resetResponse.json();
     expect(resetBody.graph.version).toBe(1);
   });

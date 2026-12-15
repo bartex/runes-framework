@@ -1,19 +1,18 @@
 import { describe, expect, it } from "vitest";
+import { industrialPlantGraph, industrialPlantPreset } from "./industrial-plant";
+import { workOrdersDiff } from "./industrial-plant-diffs";
 import { validateGraph } from "@/lib/runes/integrity";
+import { apply } from "@/lib/runes/engine";
 import { findMissingRequired, validatePayload } from "@/lib/runes/records";
-import {
-  CRITICAL_TURBINE_ALARM_ID,
-  industrialPlantGraph,
-  industrialPlantPreset,
-  TURBINE_T1_ID,
-} from "./industrial-plant";
+import { CRITICAL_TURBINE_ALARM_ID, TURBINE_T1_ID } from "./industrial-plant";
 
 const FIXED_NOW = new Date("2026-12-15T10:00:00.000Z");
 const TURBINE_TEMPERATURE_THRESHOLD = 580;
 
 describe("industrial plant preset", () => {
-  it("ships a graph that passes every integrity check", () => {
+  it("ships a graph that passes every integrity check, theme included", () => {
     expect(validateGraph(industrialPlantGraph)).toEqual([]);
+    expect(validateGraph(applyGraphResult())).toEqual([]);
   });
 
   it("seeds records that match their entities", () => {
@@ -63,3 +62,13 @@ describe("industrial plant preset", () => {
     expect(lastPoint.ts).toBe(FIXED_NOW.toISOString());
   });
 });
+
+function applyGraphResult() {
+  const result = apply(industrialPlantGraph, workOrdersDiff);
+
+  if (!result.ok) {
+    throw new Error(JSON.stringify(result.verification.errors));
+  }
+
+  return result.graph;
+}

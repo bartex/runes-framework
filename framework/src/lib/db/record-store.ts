@@ -1,5 +1,10 @@
 import type { TelemetryPoint } from "@/lib/presets/telemetry";
-import { RecordDataSchema, type RecordData, type StoredRecord } from "@/lib/runes/schema";
+import {
+  RecordDataSchema,
+  type RecordData,
+  type Scalar,
+  type StoredRecord,
+} from "@/lib/runes/schema";
 import type { RunesDatabase } from "./connection";
 
 interface RecordRow {
@@ -119,4 +124,65 @@ export function listTelemetry(database: RunesDatabase, sessionId: string): Telem
     ts: row.ts,
     value: row.value,
   }));
+}
+
+export function listMetricKeys(database: RunesDatabase, sessionId: string): string[] {
+  const statement = database.prepare<[string], { metric_key: string }>(`
+    SELECT DISTINCT metric_key
+    FROM telemetry_points
+    WHERE session_id = ?
+    ORDER BY metric_key
+  `);
+
+  return statement.all(sessionId).map((row) => row.metric_key);
+}
+
+export function backfillFieldDefault(
+  database: RunesDatabase,
+  sessionId: string,
+  entityId: string,
+  fieldId: string,
+  defaultValue: Scalar,
+  now: Date,
+): number {
+  const statement = database.prepare<[string, string], RecordRow>(`
+    SELECT id, entity_id, data_json
+    FROM records
+    WHERE session_id = ?
+      AND entity_id = ?
+  `);
+  const rows = statement.all(sessionId, entityId);
+  let updated = 0;
+
+  for (const row of rows) {
+    const rawData: unknown = JSON.parse(row.data_json);
+    const data = RecordDataSchema.parse(rawData);
+
+    if (data[fieldId] !== undefined) {
+      continue;
+    }
+
+    data[fieldId] = defaultValue;
+    updateRecordData(database, sessionId, row.id, data, now);
+    updated += 1;
+  }
+
+  return updated;
+}
+
+export function pruneOrphanRecords(
+  database: RunesDatabase,
+  sessionId: string,
+  entityIds: readonly string[],
+): number {
+  if (entityIds.length === 0) {
+    return database.prepare("DELETE FROM records WHERE session_id = ?").run(sessionId).changes;
+  }
+
+  const placeholders = entityIds.map(() => "?").join(", ");
+  const statement = database.prepare(
+    `DELETE FROM records WHERE session_id = ? AND entity_id NOT IN (${placeholders})`,
+  );
+
+  return statement.run(sessionId, ...entityIds).changes;
 }

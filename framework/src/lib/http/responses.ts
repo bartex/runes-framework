@@ -4,8 +4,12 @@ import { fail, type ServiceResult } from "@/lib/server/result";
 import { resolveSession, SESSION_COOKIE, SESSION_HEADER, type ResolvedSession } from "./session";
 
 const SESSION_COOKIE_MAX_AGE_SECONDS = 60 * 60 * 24 * 7;
+const MAX_BODY_BYTES = 256 * 1024;
 const HTTP_BAD_REQUEST = 400;
+const HTTP_PAYLOAD_TOO_LARGE = 413;
+const HTTP_UNSUPPORTED_MEDIA_TYPE = 415;
 const HTTP_INTERNAL_ERROR = 500;
+const JSON_CONTENT_TYPE = "application/json";
 
 export type SessionHandler<T> = (
   database: RunesDatabase,
@@ -36,9 +40,25 @@ export function toResponse<T>(result: ServiceResult<T>, session: ResolvedSession
 
 export async function readJsonBody(request: NextRequest): Promise<ServiceResult<unknown>> {
   const text = await request.text();
+  const byteLength = Buffer.byteLength(text, "utf8");
+
+  if (byteLength > MAX_BODY_BYTES) {
+    return fail(HTTP_PAYLOAD_TOO_LARGE, "payload_too_large", "Request body exceeds 256 KB");
+  }
 
   if (text.trim().length === 0) {
     return { ok: true, data: {} };
+  }
+
+  const contentType = request.headers.get("content-type") ?? "";
+  const isJson = contentType.toLowerCase().startsWith(JSON_CONTENT_TYPE);
+
+  if (!isJson) {
+    return fail(
+      HTTP_UNSUPPORTED_MEDIA_TYPE,
+      "unsupported_media_type",
+      "Request body must be sent as application/json",
+    );
   }
 
   try {
