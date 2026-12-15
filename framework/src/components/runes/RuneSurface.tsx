@@ -51,21 +51,51 @@ export function RuneSurface({
   const isPinned = pinnedRuneId === runeId;
   const interactive = inspectMode || onClick !== undefined;
 
+  const handleClickCapture = (event: React.MouseEvent<HTMLDivElement>) => {
+    if (!inspectMode) {
+      return;
+    }
+
+    const target = event.target as HTMLElement;
+    const owningSurface = target.closest("[data-rune-surface]");
+
+    if (owningSurface !== event.currentTarget) {
+      return;
+    }
+
+    event.preventDefault();
+    event.stopPropagation();
+
+    const nearestRune = target.closest<HTMLElement>("[data-rune-id]");
+    const clickedRuneId = nearestRune?.dataset.runeId ?? runeId;
+
+    pinRune(pinnedRuneId === clickedRuneId ? null : clickedRuneId);
+  };
+
   const handleClick = () => {
     if (inspectMode) {
-      pinRune(isPinned ? null : runeId);
       return;
     }
 
     onClick?.();
   };
 
-  const handleMouseMove = (event: React.MouseEvent) => {
+  const handleMouseMove = (event: React.MouseEvent<HTMLDivElement>) => {
     if (!inspectMode) {
       return;
     }
 
-    setHoverRune({ runeId, x: event.clientX, y: event.clientY });
+    const target = event.target as HTMLElement;
+    const owningSurface = target.closest("[data-rune-surface]");
+
+    if (owningSurface !== event.currentTarget) {
+      return;
+    }
+
+    const nearestRune = target.closest<HTMLElement>("[data-rune-id]");
+    const hoveredRuneId = nearestRune?.dataset.runeId ?? runeId;
+
+    setHoverRune({ runeId: hoveredRuneId, x: event.clientX, y: event.clientY });
   };
 
   let resolvedTitle = title ?? undefined;
@@ -91,9 +121,11 @@ export function RuneSurface({
     <div
       data-rune-id={runeId}
       data-rune-kind={kind}
+      data-rune-surface=""
       data-rune-pinned={isPinned ? "true" : undefined}
       className={classes}
       style={{ ...surfaceStyle, ...style }}
+      onClickCapture={handleClickCapture}
       onClick={handleClick}
       onMouseMove={handleMouseMove}
       onMouseLeave={() => setHoverRune(null)}

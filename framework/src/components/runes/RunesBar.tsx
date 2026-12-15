@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { COMPILE_PRESETS } from "@/lib/compile/presets";
+import { COMPILE_PRESETS, missingPresetEntities } from "@/lib/compile/presets";
 import type { CompileResult, ModelSlot } from "@/lib/compile/types";
 
 const MODEL_LABELS: Record<ModelSlot, string> = {
@@ -12,16 +12,30 @@ const MODEL_LABELS: Record<ModelSlot, string> = {
 
 const CMD_KEY = "k";
 
+export type CompileModeView = "live" | "preset";
+
 export interface CompileRequestView {
   prompt: string;
   presetId?: string;
+  mode: CompileModeView;
   modelSlot: ModelSlot;
-  targetRuneId: string | null;
-  selectedRecordId: string | null;
 }
+
+const RESULT_MODE_LABELS: Record<CompileResult["mode"], string> = {
+  live: "live",
+  preset: "instant preset",
+  "offline-preset": "offline preset",
+};
+
+const MODE_LABELS: Record<CompileModeView, string> = {
+  live: "live LLM",
+  preset: "instant preset",
+};
 
 interface RunesBarProps {
   onCompile: (request: CompileRequestView) => void;
+  liveInference: boolean;
+  entityIds: readonly string[];
   onActivate: (result: CompileResult) => void;
   compiling: boolean;
   compileResult: CompileResult | null;
@@ -75,8 +89,11 @@ export function RunesBar({
   autoApply,
   onToggleAutoApply,
   pinnedLabel,
+  liveInference,
+  entityIds,
 }: RunesBarProps) {
   const [prompt, setPrompt] = useState("");
+  const [presetMode, setPresetMode] = useState<CompileModeView>("live");
   const [modelSlot, setModelSlot] = useState<ModelSlot>("slm");
   const [presetId, setPresetId] = useState<string | undefined>(undefined);
   const [drawerOpen, setDrawerOpen] = useState(false);
@@ -84,7 +101,9 @@ export function RunesBar({
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.metaKey && event.key.toLowerCase() === CMD_KEY) {
+      const withModifier = event.metaKey || event.ctrlKey;
+
+      if (withModifier && event.key.toLowerCase() === CMD_KEY) {
         event.preventDefault();
         inputRef.current?.focus();
       }
@@ -100,19 +119,17 @@ export function RunesBar({
       return;
     }
 
+    const isPreset = nextPresetId !== undefined;
+    const presetRunsLive = liveInference && presetMode === "live";
+    const mode: CompileModeView = isPreset && !presetRunsLive ? "preset" : "live";
+
     setPrompt(nextPrompt);
     setPresetId(nextPresetId);
     setDrawerOpen(true);
-    onCompile({
-      prompt: nextPrompt,
-      presetId: nextPresetId,
-      modelSlot,
-      targetRuneId: null,
-      selectedRecordId: null,
-    });
+    onCompile({ prompt: nextPrompt, presetId: nextPresetId, mode, modelSlot });
   };
 
-  const hasResult = compileResult !== null || compileError !== null;
+  const hasResult = compileResult !== null || compileError !== null || compiling;
 
   return (
     <div className="fixed inset-x-0 bottom-0 z-30">
@@ -136,7 +153,21 @@ export function RunesBar({
           ) : null}
 
           {compileError === null ? null : (
-            <p className="py-2 font-mono text-[11px] text-[var(--r-danger)]">{compileError}</p>
+            <div className="py-2 font-mono text-[11px] text-[var(--r-danger)]">
+              <p>{compileError}</p>
+              {liveInference && presetMode === "live" && presetId !== undefined ? (
+                <button
+                  type="button"
+                  className="mt-1 underline text-[var(--r-accent)]"
+                  onClick={() => {
+                    setPresetMode("preset");
+                    onCompile({ prompt, presetId, mode: "preset", modelSlot });
+                  }}
+                >
+                  run the instant preset instead
+                </button>
+              ) : null}
+            </div>
           )}
 
           {compileResult === null ? null : (
@@ -170,7 +201,7 @@ export function RunesBar({
                         : "border-[var(--r-warning)] text-[var(--r-warning)]",
                     ].join(" ")}
                   >
-                    {compileResult.mode === "live" ? "live" : "offline preset"}
+                    {RESULT_MODE_LABELS[compileResult.mode]}
                   </span>
                   <span className="text-[var(--r-text)]">
                     {compileResult.modelId ?? MODEL_LABELS[compileResult.modelSlot]}
@@ -309,17 +340,42 @@ export function RunesBar({
           </div>
 
           <div className="flex flex-wrap gap-1.5">
-            {COMPILE_PRESETS.map((preset) => (
-              <button
-                key={preset.id}
-                type="button"
-                disabled={compiling}
-                className="rounded-full border border-[var(--r-border)] px-2.5 py-0.5 font-mono text-[10px] text-[var(--r-text-muted)] transition-colors hover:border-[var(--r-accent)] hover:text-[var(--r-accent)] disabled:opacity-30"
-                onClick={() => runCompile(preset.prompt, preset.id)}
-              >
-                {preset.label}
-              </button>
-            ))}
+            {liveInference ? (
+              <div className="mr-1 flex overflow-hidden rounded-full border border-[var(--r-border)]">
+                {(["live", "preset"] as const).map((mode) => (
+                  <button
+                    key={mode}
+                    type="button"
+                    className={[
+                      "px-2 py-0.5 font-mono text-[10px]",
+                      presetMode === mode
+                        ? "bg-[var(--r-accent)] text-[var(--r-bg)]"
+                        : "text-[var(--r-text-muted)]",
+                    ].join(" ")}
+                    onClick={() => setPresetMode(mode)}
+                  >
+                    {MODE_LABELS[mode]}
+                  </button>
+                ))}
+              </div>
+            ) : null}
+            {COMPILE_PRESETS.map((preset) => {
+              const missing = missingPresetEntities(preset, entityIds);
+              const unavailable = missing.length > 0;
+
+              return (
+                <button
+                  key={preset.id}
+                  type="button"
+                  disabled={compiling || unavailable}
+                  title={unavailable ? preset.missingHint : preset.prompt}
+                  className="rounded-full border border-[var(--r-border)] px-2.5 py-0.5 font-mono text-[10px] text-[var(--r-text-muted)] transition-colors hover:border-[var(--r-accent)] hover:text-[var(--r-accent)] disabled:cursor-not-allowed disabled:opacity-30"
+                  onClick={() => runCompile(preset.prompt, preset.id)}
+                >
+                  {preset.label}
+                </button>
+              );
+            })}
           </div>
         </div>
       </div>

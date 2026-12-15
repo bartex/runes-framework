@@ -46,7 +46,12 @@ describe("session store", () => {
     expect(created).toBe(true);
     expect(state.graph.version).toBe(1);
     expect(state.history).toEqual([
-      { version: 1, summary: "Seed graph", createdAt: expect.any(String) },
+      {
+        version: 1,
+        summary: "Seed graph",
+        createdAt: expect.any(String),
+        entityIds: ["asset", "alarm"],
+      },
     ]);
     expect(state.records).toHaveLength(SEED_RECORD_COUNT);
     expect(state.telemetry.length).toBeGreaterThan(0);

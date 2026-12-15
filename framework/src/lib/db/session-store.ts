@@ -15,6 +15,7 @@ export interface VersionSummary {
   version: number;
   summary: string;
   createdAt: string;
+  entityIds: string[];
 }
 
 export interface SessionState {
@@ -223,6 +224,7 @@ export function loadSessionState(database: RunesDatabase, sessionId: string): Se
     version: entry.version,
     summary: entry.summary,
     createdAt: entry.createdAt,
+    entityIds: entry.graph.entities.map((entity) => entity.id),
   }));
 
   return {

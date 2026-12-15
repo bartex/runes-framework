@@ -3,6 +3,7 @@
 import { createContext, useContext } from "react";
 import type { TelemetryPoint } from "@/lib/presets/telemetry";
 import type { AppGraph, RecordData, Scalar, StoredRecord } from "@/lib/runes/schema";
+import type { Drafts } from "@/lib/ui/drafts";
 
 export interface ActionOutcome {
   ok: boolean;
@@ -20,8 +21,8 @@ export interface RunesContextValue {
   graph: AppGraph;
   records: StoredRecord[];
   telemetry: TelemetryPoint[];
-  drafts: Record<string, RecordData>;
-  setDraft: (formKey: string, field: string, value: Scalar) => void;
+  drafts: Drafts;
+  setDraft: (formKey: string, entityId: string, field: string, value: Scalar) => void;
   clearDraft: (formKey: string) => void;
   runAction: (
     actionId: string,

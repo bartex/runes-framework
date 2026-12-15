@@ -7,6 +7,7 @@ import { fail } from "@/lib/server/result";
 const CompileRequestSchema = z.strictObject({
   prompt: z.string().min(1).max(2000),
   presetId: z.string().min(1).max(64).optional(),
+  mode: z.enum(["live", "preset"]).optional(),
   modelSlot: z.enum(["slm", "base", "frontier"]).default("slm"),
   targetRuneId: z.string().min(1).max(128).optional(),
   selectedRecordId: z.string().min(1).max(128).optional(),
@@ -14,7 +15,7 @@ const CompileRequestSchema = z.strictObject({
 });
 
 export async function POST(request: NextRequest) {
-  return handleSessionRequest(request, async (database, sessionId, body) => {
+  return handleSessionRequest(request, async (database, sessionId, body, incoming) => {
     const parsed = CompileRequestSchema.safeParse(body);
 
     if (!parsed.success) {
@@ -27,6 +28,6 @@ export async function POST(request: NextRequest) {
 
     const compileRequest: CompileRequest = parsed.data;
 
-    return compileDiff(database, sessionId, compileRequest);
+    return compileDiff(database, sessionId, compileRequest, { signal: incoming.signal });
   });
 }

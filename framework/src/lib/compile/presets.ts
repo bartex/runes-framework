@@ -11,6 +11,8 @@ export interface CompilePreset {
   id: string;
   label: string;
   prompt: string;
+  requiresEntities: readonly string[];
+  missingHint?: string;
   diff: AtomicGraphDiffInput;
 }
 
@@ -138,6 +140,7 @@ const workOrderNavItem: UpdateNavigationOp = {
 const canvasReflow: CompilePreset = {
   id: "canvas-reflow",
   label: "1 · Spatial Canvas Reflow",
+  requiresEntities: [],
   prompt:
     "Tidy the dashboard canvas: give the temperature trend more room, balance the KPI row, and align the alarm and asset panels without any overlap.",
   diff: {
@@ -180,6 +183,7 @@ const canvasReflow: CompilePreset = {
 const shellRestyle: CompilePreset = {
   id: "shell-restyle",
   label: "2 · Theme + Side Nav + Surface DOM",
+  requiresEntities: [],
   prompt:
     "Retune the shell: switch the accent to cyan, sharpen the corners, add a Trends entry to the side navigation and highlight the header surface.",
   diff: {
@@ -202,6 +206,7 @@ const shellRestyle: CompilePreset = {
 const workOrdersModule: CompilePreset = {
   id: "work-orders-module",
   label: "3 · Hero Flow: Work Orders + root_cause Guard",
+  requiresEntities: [],
   prompt:
     "Add a Work Orders module linked to alarms, require a root cause before a work order can be closed, put it on the dashboard and in the side navigation.",
   diff: {
@@ -223,6 +228,8 @@ const workOrdersModule: CompilePreset = {
 const mocEscalation: CompilePreset = {
   id: "moc-escalation",
   label: "4 · MOC Escalation + Guarded KPI",
+  requiresEntities: ["work_order"],
+  missingHint: "Run preset 3 first: MOC escalation works on Work Orders",
   prompt:
     "Add a MOC escalation action that closed work orders cannot use, and a KPI counting work orders awaiting MOC approval.",
   diff: {
@@ -276,4 +283,11 @@ export const COMPILE_PRESETS: readonly CompilePreset[] = [
 
 export function findCompilePreset(presetId: string): CompilePreset | undefined {
   return COMPILE_PRESETS.find((preset) => preset.id === presetId);
+}
+
+export function missingPresetEntities(
+  preset: CompilePreset,
+  entityIds: readonly string[],
+): string[] {
+  return preset.requiresEntities.filter((entityId) => !entityIds.includes(entityId));
 }

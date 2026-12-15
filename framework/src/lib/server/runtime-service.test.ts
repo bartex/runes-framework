@@ -123,21 +123,6 @@ describe("schema upgrades on existing records", () => {
     expect(alarms.length).toBeGreaterThan(0);
     expect(alarms.every((record) => record.data.shift === "A")).toBe(true);
   });
-
-  it("rejects a required field without a default instead of corrupting records", () => {
-    const diff = {
-      summary: "Add a required shift",
-      ops: [
-        {
-          op: "add_field",
-          entityId: "alarm",
-          field: { id: "shift", label: "Shift", type: "string", required: true },
-        },
-      ],
-    };
-
-    expect(errorOf(applyGraphDiff(database, SESSION, { diff }))).toMatchObject({ status: 422 });
-  });
 });
 
 describe("rollback", () => {

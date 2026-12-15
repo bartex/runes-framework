@@ -1,9 +1,10 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from "react";
 import type { SessionResponse } from "@/lib/server/runtime-service";
 import type { CompileResult } from "@/lib/compile/types";
 import type { RecordData, Scalar } from "@/lib/runes/schema";
+import { draftsReducer, hasDraftContent, pruneDrafts } from "@/lib/ui/drafts";
 import { themeToCssVars } from "@/lib/ui/theme";
 import { DashboardCanvas } from "./DashboardCanvas";
 import { Header } from "./Header";
@@ -71,15 +72,11 @@ function errorOf(data: unknown): { ok: false; message: string; fields: string[] 
   return { ok: false, message, fields };
 }
 
-function hasDraftContent(drafts: Record<string, RecordData>): boolean {
-  return Object.values(drafts).some((draft) =>
-    Object.values(draft).some((value) => value !== undefined && value !== null && value !== ""),
-  );
-}
+const NETWORK_ERROR = "The server could not be reached; check your connection and try again";
 
 export function RunesShell() {
   const [session, setSession] = useState<SessionResponse | null>(null);
-  const [drafts, setDrafts] = useState<Record<string, RecordData>>({});
+  const [rawDrafts, dispatchDraft] = useReducer(draftsReducer, {});
   const [inspectMode, setInspectMode] = useState(false);
   const [pinnedRuneId, setPinnedRuneId] = useState<string | null>(null);
   const [hoverRune, setHoverRune] = useState<HoverRune | null>(null);
@@ -138,6 +135,21 @@ export function RunesShell() {
 
   const graph = session?.graph ?? null;
 
+  const drafts = useMemo(
+    () => (graph === null ? rawDrafts : pruneDrafts(rawDrafts, graph)),
+    [rawDrafts, graph],
+  );
+
+  useEffect(() => {
+    if (graph === null) {
+      return;
+    }
+
+    const root = document.documentElement;
+    root.style.setProperty("--r-bg", graph.theme.background);
+    root.style.setProperty("color-scheme", "dark");
+  }, [graph]);
+
   const flashDraftNotice = useCallback(
     (version: number) => {
       if (!hasDraftContent(drafts)) {
@@ -159,18 +171,22 @@ export function RunesShell() {
     async (diff: unknown, expectedVersion: number) => {
       setBusy(true);
 
-      const call = await callApi("/api/graph/apply", { diff, expectedVersion });
+      try {
+        const call = await callApi("/api/graph/apply", { diff, expectedVersion });
 
-      setBusy(false);
+        if (!call.ok) {
+          setBanner(errorOf(call.data).message);
+          return;
+        }
 
-      if (!call.ok) {
-        setBanner(errorOf(call.data).message);
-        return;
+        const applied = call.data as { graph: { version: number } };
+        flashDraftNotice(applied.graph.version);
+        await reload();
+      } catch {
+        setBanner(NETWORK_ERROR);
+      } finally {
+        setBusy(false);
       }
-
-      const applied = call.data as { graph: { version: number } };
-      flashDraftNotice(applied.graph.version);
-      await reload();
     },
     [flashDraftNotice, reload],
   );
@@ -181,49 +197,49 @@ export function RunesShell() {
       recordId: string | undefined,
       payload: RecordData,
     ): Promise<ActionOutcome> => {
-      const call = await callApi(`/api/actions/${actionId}`, { recordId, payload });
+      try {
+        const call = await callApi(`/api/actions/${actionId}`, { recordId, payload });
 
-      if (!call.ok) {
-        return errorOf(call.data);
+        if (!call.ok) {
+          return errorOf(call.data);
+        }
+
+        await reload();
+        return { ok: true };
+      } catch {
+        return { ok: false, message: NETWORK_ERROR, fields: [] };
       }
-
-      await reload();
-      return { ok: true };
     },
     [reload],
   );
 
   const createRecord = useCallback(
     async (entityId: string, data: RecordData): Promise<ActionOutcome> => {
-      const call = await callApi(`/api/records/${entityId}`, { data });
+      try {
+        const call = await callApi(`/api/records/${entityId}`, { data });
 
-      if (!call.ok) {
-        return errorOf(call.data);
+        if (!call.ok) {
+          return errorOf(call.data);
+        }
+
+        await reload();
+        return { ok: true };
+      } catch {
+        return { ok: false, message: NETWORK_ERROR, fields: [] };
       }
-
-      await reload();
-      return { ok: true };
     },
     [reload],
   );
 
-  const setDraft = useCallback((formKey: string, field: string, value: Scalar) => {
-    setDrafts((current) => {
-      const next = { ...current };
-
-      next[formKey] = { ...(current[formKey] ?? {}), [field]: value };
-
-      return next;
-    });
-  }, []);
+  const setDraft = useCallback(
+    (formKey: string, entityId: string, field: string, value: Scalar) => {
+      dispatchDraft({ type: "set", formKey, entityId, field, value });
+    },
+    [],
+  );
 
   const clearDraft = useCallback((formKey: string) => {
-    setDrafts((current) => {
-      const next = { ...current };
-      delete next[formKey];
-
-      return next;
-    });
+    dispatchDraft({ type: "clear", formKey });
   }, []);
 
   const contextValue = useMemo(() => {
@@ -277,26 +293,37 @@ export function RunesShell() {
     setCompileResult(null);
     setCompileError(null);
 
-    const targetRuneId = pinnedRuneId ?? undefined;
-    const selectedRecordId = pinnedRecord?.recordId ?? undefined;
+    let result: CompileResult | null = null;
 
-    const call = await callApi("/api/compile", {
-      prompt: request.prompt,
-      presetId: request.presetId,
-      modelSlot: request.modelSlot,
-      targetRuneId,
-      selectedRecordId,
-    });
+    try {
+      const call = await callApi("/api/compile", {
+        prompt: request.prompt,
+        presetId: request.presetId,
+        mode: request.mode,
+        modelSlot: request.modelSlot,
+        targetRuneId: pinnedRuneId ?? undefined,
+        selectedRecordId: pinnedRecord?.recordId ?? undefined,
+        expectedVersion: graph.version,
+      });
 
-    setCompiling(false);
+      if (!call.ok) {
+        setCompileError(errorOf(call.data).message);
 
-    if (!call.ok) {
-      setCompileError(errorOf(call.data).message);
+        if (call.status === 409) {
+          await reload();
+        }
+
+        return;
+      }
+
+      result = call.data as CompileResult;
+      setCompileResult(result);
+    } catch {
+      setCompileError(NETWORK_ERROR);
       return;
+    } finally {
+      setCompiling(false);
     }
-
-    const result = call.data as CompileResult;
-    setCompileResult(result);
 
     if (autoApply && result.verification.ok) {
       await applyDiff(result.diff, result.version);
@@ -306,34 +333,45 @@ export function RunesShell() {
   const handleRollback = async (version: number) => {
     setBusy(true);
 
-    const call = await callApi("/api/graph/rollback", {
-      targetVersion: version,
-      expectedVersion: graph.version,
-    });
+    try {
+      const call = await callApi("/api/graph/rollback", {
+        targetVersion: version,
+        expectedVersion: graph.version,
+      });
 
-    setBusy(false);
+      if (!call.ok) {
+        setBanner(errorOf(call.data).message);
+        return;
+      }
 
-    if (!call.ok) {
-      setBanner(errorOf(call.data).message);
-      return;
+      await reload();
+    } catch {
+      setBanner(NETWORK_ERROR);
+    } finally {
+      setBusy(false);
     }
-
-    await reload();
   };
 
   const handleReset = async () => {
     setBusy(true);
 
-    const call = await callApi("/api/session/reset");
+    let call: ApiCall;
 
-    setBusy(false);
+    try {
+      call = await callApi("/api/session/reset");
+    } catch {
+      setBanner(NETWORK_ERROR);
+      return;
+    } finally {
+      setBusy(false);
+    }
 
     if (!call.ok) {
       setBanner(errorOf(call.data).message);
       return;
     }
 
-    setDrafts({});
+    dispatchDraft({ type: "reset" });
     setCompileResult(null);
     setCompileError(null);
     setPinnedRecord(null);
@@ -410,6 +448,8 @@ export function RunesShell() {
           autoApply={autoApply}
           onToggleAutoApply={() => setAutoApply((current) => !current)}
           pinnedLabel={pinnedRecord === null ? pinnedRuneId : `evolve · ${pinnedRecord.label}`}
+          liveInference={session.runtime.liveInference}
+          entityIds={graph.entities.map((entity) => entity.id)}
         />
 
         {inspectMode && hoverRune !== null ? (

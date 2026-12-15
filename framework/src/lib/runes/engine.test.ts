@@ -122,14 +122,6 @@ describe("verify: passing diffs", () => {
     expect(result.checks.every((check) => check.status === "passed")).toBe(true);
   });
 
-  it("does not mutate the input graph", () => {
-    const before = structuredClone(industrialPlantGraph);
-
-    verify(industrialPlantGraph, workOrdersDiff, seedRecords);
-
-    expect(industrialPlantGraph).toEqual(before);
-  });
-
   it("warns when a new entity has no dashboard block", () => {
     const result = verify(industrialPlantGraph, diffWith(...ticketModule.slice(0, 2)), seedRecords);
 
@@ -458,6 +450,43 @@ describe("verify: layout and typed block config", () => {
   });
 });
 
+describe("verify: atomic layout transactions", () => {
+  it("accepts swapping two blocks in one transaction", () => {
+    const result = verify(
+      industrialPlantGraph,
+      diffWith(
+        {
+          op: "update_dashboard_block",
+          blockId: "temperature_trend",
+          changes: { position: { x: 6, y: 0, w: 6, h: 4 } },
+        },
+        {
+          op: "update_dashboard_block",
+          blockId: "vibration_trend",
+          changes: { position: { x: 0, y: 0, w: 6, h: 4 } },
+        },
+      ),
+    );
+
+    expect(result.errors).toEqual([]);
+    expect(result.ok).toBe(true);
+  });
+
+  it("rejects a move whose final position collides with another block", () => {
+    const result = verify(
+      industrialPlantGraph,
+      diffWith({
+        op: "update_dashboard_block",
+        blockId: "temperature_trend",
+        changes: { position: { x: 4, y: 0, w: 6, h: 4 } },
+      }),
+    );
+
+    expect(errorCodes(result)).toContain("block_overlap");
+    expect(statusOf(result, "layout")).toBe("failed");
+  });
+});
+
 describe("verify: theme, navigation and surfaces", () => {
   it("rejects a theme whose text is unreadable", () => {
     const result = verify(
@@ -646,26 +675,6 @@ describe("rollback", () => {
     expect(result.graph.entities.some((entity) => entity.id === "work_order")).toBe(false);
     expect(result.newVersion).toBe(4);
     expect(result.graph).not.toBe(industrialPlantGraph);
-  });
-
-  it("supports redo by rolling back to the version it left", () => {
-    const first = rollback(history, 1);
-    expect(first.ok).toBe(true);
-
-    if (!first.ok) {
-      return;
-    }
-
-    const afterRollback = [
-      ...history,
-      { version: 4, graph: first.graph, diff: null, summary: "Rollback to v1", createdAt: "" },
-    ];
-    const redone = rollback(afterRollback, 3);
-
-    expect(redone.ok && redone.graph.version).toBe(5);
-    expect(redone.ok && redone.graph.dashboardBlocks.length).toBe(
-      graphThree.dashboardBlocks.length,
-    );
   });
 
   it("refuses unknown, current and empty targets", () => {

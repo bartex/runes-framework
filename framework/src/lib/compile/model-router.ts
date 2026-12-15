@@ -1,6 +1,6 @@
 import type { CompileContext } from "./types";
 
-const REQUEST_TIMEOUT_MS = 60_000;
+const REQUEST_TIMEOUT_MS = 25_000;
 const MAX_RAW_EXCERPT = 200;
 const DEFAULT_BASE_URL = "https://api.fireworks.ai/inference/v1";
 const DEFAULT_SLM_MODEL = "accounts/fireworks/models/qwen3-8b";
@@ -68,24 +68,78 @@ export function estimateTokens(text: string): number {
   return Math.ceil(text.length / 4);
 }
 
-export function extractDiffJson(raw: string): { ok: true; json: unknown } | { ok: false } {
-  const withoutFences = raw
-    .replace(/```json/gi, "")
-    .replace(/```/g, "")
-    .trim();
-  const start = withoutFences.indexOf("{");
-  const end = withoutFences.lastIndexOf("}");
+type JsonExtraction = { ok: true; json: unknown } | { ok: false };
 
-  if (start === -1 || end === -1 || end <= start) {
-    return { ok: false };
-  }
-
+function tryParse(text: string): JsonExtraction {
   try {
-    const json: unknown = JSON.parse(withoutFences.slice(start, end + 1));
+    const json: unknown = JSON.parse(text);
     return { ok: true, json };
   } catch {
     return { ok: false };
   }
+}
+
+function findBalancedObject(text: string): string | null {
+  const start = text.indexOf("{");
+
+  if (start === -1) {
+    return null;
+  }
+
+  let depth = 0;
+  let inString = false;
+  let escaped = false;
+
+  for (let index = start; index < text.length; index += 1) {
+    const character = text[index];
+
+    if (inString) {
+      if (escaped) {
+        escaped = false;
+      } else if (character === "\\") {
+        escaped = true;
+      } else if (character === '"') {
+        inString = false;
+      }
+      continue;
+    }
+
+    if (character === '"') {
+      inString = true;
+      continue;
+    }
+
+    if (character === "{") {
+      depth += 1;
+    }
+
+    if (character === "}") {
+      depth -= 1;
+
+      if (depth === 0) {
+        return text.slice(start, index + 1);
+      }
+    }
+  }
+
+  return null;
+}
+
+export function extractDiffJson(raw: string): JsonExtraction {
+  const trimmed = raw.trim();
+  const whole = tryParse(trimmed);
+
+  if (whole.ok) {
+    return whole;
+  }
+
+  const balanced = findBalancedObject(trimmed);
+
+  if (balanced === null) {
+    return { ok: false };
+  }
+
+  return tryParse(balanced);
 }
 
 export function rawExcerpt(raw: string): string {
@@ -114,11 +168,42 @@ interface ChatResponse {
   usage?: ChatUsage;
 }
 
+export type ModelFailureKind = "timeout" | "aborted" | "network" | "upstream_status";
+
 export class ModelUnreachableError extends Error {
-  constructor(message: string) {
+  readonly kind: ModelFailureKind;
+  readonly upstreamStatus: number | null;
+
+  constructor(kind: ModelFailureKind, message: string, upstreamStatus: number | null = null) {
     super(message);
     this.name = "ModelUnreachableError";
+    this.kind = kind;
+    this.upstreamStatus = upstreamStatus;
   }
+}
+
+function combineSignals(signal: AbortSignal | undefined): AbortSignal {
+  const timeout = AbortSignal.timeout(REQUEST_TIMEOUT_MS);
+
+  if (signal === undefined) {
+    return timeout;
+  }
+
+  return AbortSignal.any([signal, timeout]);
+}
+
+function classifyFetchError(error: unknown, clientSignal: AbortSignal | undefined) {
+  if (clientSignal?.aborted === true) {
+    return new ModelUnreachableError("aborted", "The request was cancelled");
+  }
+
+  const name = error instanceof Error ? error.name : "";
+
+  if (name === "TimeoutError" || name === "AbortError") {
+    return new ModelUnreachableError("timeout", "The model did not answer within 25 seconds");
+  }
+
+  return new ModelUnreachableError("network", "The model endpoint could not be reached");
 }
 
 export async function callChatCompletion(
@@ -126,6 +211,7 @@ export async function callChatCompletion(
   modelId: string,
   systemPrompt: string,
   userMessage: string,
+  signal?: AbortSignal,
 ): Promise<ChatCompletionResult> {
   const startedAt = Date.now();
   let response: Response;
@@ -146,17 +232,24 @@ export async function callChatCompletion(
         temperature: 0.2,
         max_tokens: 2048,
       }),
-      signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+      signal: combineSignals(signal),
     });
   } catch (error) {
-    const reason = error instanceof Error ? error.message : String(error);
-    throw new ModelUnreachableError(`The model endpoint did not answer: ${reason}`);
+    console.error("[runes] model request failed", { modelId, error });
+    throw classifyFetchError(error, signal);
   }
 
   if (!response.ok) {
     const body = await response.text().catch(() => "");
+    console.error("[runes] model provider error", {
+      modelId,
+      status: response.status,
+      body: body.slice(0, 2000),
+    });
     throw new ModelUnreachableError(
-      `The model endpoint answered ${response.status}: ${body.slice(0, MAX_RAW_EXCERPT)}`,
+      "upstream_status",
+      `The model provider answered with status ${response.status}`,
+      response.status,
     );
   }
 

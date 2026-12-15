@@ -15,6 +15,7 @@ export type SessionHandler<T> = (
   database: RunesDatabase,
   sessionId: string,
   body: unknown,
+  request: NextRequest,
 ) => ServiceResult<T> | Promise<ServiceResult<T>>;
 
 export function toResponse<T>(result: ServiceResult<T>, session: ResolvedSession): NextResponse {
@@ -24,6 +25,10 @@ export function toResponse<T>(result: ServiceResult<T>, session: ResolvedSession
 
   response.headers.set(SESSION_HEADER, session.id);
   response.headers.set("Cache-Control", "no-store");
+
+  if (!result.ok && result.error.retryAfterSeconds !== undefined) {
+    response.headers.set("Retry-After", String(result.error.retryAfterSeconds));
+  }
 
   if (session.isNew) {
     response.cookies.set(SESSION_COOKIE, session.id, {
@@ -82,7 +87,7 @@ export async function handleSessionRequest<T>(
 
   try {
     const database = getDatabase();
-    const result = await handler(database, session.id, body.data);
+    const result = await handler(database, session.id, body.data, request);
     return toResponse(result, session);
   } catch (error) {
     console.error("[runes] request failed", error);

@@ -1,5 +1,6 @@
 "use client";
 
+import { useState } from "react";
 import type { VersionSummary } from "@/lib/db/session-store";
 import { RuneSurface } from "./RuneSurface";
 import { useRunes } from "./runes-context";
@@ -15,6 +16,12 @@ interface HeaderProps {
   busy: boolean;
 }
 
+interface PendingRollback {
+  version: number;
+  removedRecords: number;
+  removedEntities: string[];
+}
+
 export function Header({
   history,
   inspectMode,
@@ -25,7 +32,21 @@ export function Header({
   draftNotice,
   busy,
 }: HeaderProps) {
-  const { graph } = useRunes();
+  const { graph, records } = useRunes();
+  const [pending, setPending] = useState<PendingRollback | null>(null);
+
+  const requestRollback = (version: number, targetEntityIds: readonly string[]) => {
+    const removed = records.filter((record) => !targetEntityIds.includes(record.entityId));
+
+    if (removed.length === 0) {
+      setPending(null);
+      onRollback(version);
+      return;
+    }
+
+    const removedEntities = [...new Set(removed.map((record) => record.entityId))];
+    setPending({ version, removedRecords: removed.length, removedEntities });
+  };
 
   return (
     <RuneSurface
@@ -74,7 +95,7 @@ export function Header({
               type="button"
               disabled={busy || isCurrent}
               title={entry.summary}
-              onClick={() => onRollback(entry.version)}
+              onClick={() => requestRollback(entry.version, entry.entityIds)}
               className={[
                 "rounded-full border px-2 py-0.5 font-mono text-[10px] transition-colors",
                 isCurrent
@@ -87,6 +108,36 @@ export function Header({
           );
         })}
       </div>
+
+      {pending === null ? null : (
+        <div
+          role="alertdialog"
+          className="flex items-center gap-2 rounded-full border border-[var(--r-warning)] px-2 py-0.5 font-mono text-[10px] text-[var(--r-warning)]"
+        >
+          <span>
+            v{pending.version} removes {pending.removedRecords} {pending.removedEntities.join(", ")}{" "}
+            record{pending.removedRecords === 1 ? "" : "s"}
+          </span>
+          <button
+            type="button"
+            className="underline"
+            onClick={() => {
+              const version = pending.version;
+              setPending(null);
+              onRollback(version);
+            }}
+          >
+            roll back
+          </button>
+          <button
+            type="button"
+            className="text-[var(--r-text-muted)]"
+            onClick={() => setPending(null)}
+          >
+            keep
+          </button>
+        </div>
+      )}
 
       <button
         type="button"

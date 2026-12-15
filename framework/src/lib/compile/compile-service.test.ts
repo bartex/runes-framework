@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { IN_MEMORY_DATABASE, openDatabase, type RunesDatabase } from "@/lib/db/connection";
 import type { ServiceResult } from "@/lib/server/result";
 import { compileDiff, type CompileRequest } from "./compile-service";
+import { RateLimiter } from "./rate-limit";
 
 const SESSION = "77777777-7777-4777-8777-777777777777";
 const ENV_KEYS = ["FIREWORKS_API_KEY", "RUNES_MODEL_API_KEY", "RUNES_MODEL_BASE_URL"] as const;
@@ -76,11 +77,92 @@ describe("compile without a model key", () => {
   it("refuses an unknown preset id", async () => {
     const result = await compileDiff(database, SESSION, request({ presetId: "nope" }));
 
-    expect(errorCode(result)).toBe("offline_no_preset");
+    expect(errorCode(result)).toBe("unknown_preset");
+  });
+
+  it("refuses the MOC preset until the work order module exists", async () => {
+    const result = await compileDiff(database, SESSION, request({ presetId: "moc-escalation" }));
+
+    expect(errorCode(result)).toBe("preset_not_applicable");
+    expect(result.ok ? "" : result.error.message).toContain("preset 3");
+  });
+
+  it("refuses live mode without a key", async () => {
+    const result = await compileDiff(database, SESSION, request({ mode: "live" }));
+
+    expect(errorCode(result)).toBe("live_unavailable");
+  });
+
+  it("refuses a stale expectedVersion and reports the current one", async () => {
+    const result = await compileDiff(
+      database,
+      SESSION,
+      request({ presetId: "canvas-reflow", expectedVersion: 7 }),
+    );
+
+    expect(errorCode(result)).toBe("version_conflict");
+    expect(result.ok ? null : result.error.details).toEqual({ currentVersion: 1 });
   });
 });
 
 describe("compile with a model key", () => {
+  it("runs an instant preset without calling the model when asked", async () => {
+    process.env.FIREWORKS_API_KEY = "test-key";
+    const fetchMock = vi.fn();
+    vi.stubGlobal("fetch", fetchMock);
+
+    const result = unwrap(
+      await compileDiff(database, SESSION, request({ presetId: "canvas-reflow", mode: "preset" })),
+    );
+
+    expect(result.mode).toBe("preset");
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it("returns 429 with Retry-After once the session budget is spent", async () => {
+    process.env.FIREWORKS_API_KEY = "test-key";
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () =>
+        Response.json({ choices: [{ message: { content: '{"summary":"x","ops":[]}' } }] }),
+      ),
+    );
+    const limiter = new RateLimiter({
+      windowMs: 60_000,
+      maxPerSession: 1,
+      maxConcurrentPerSession: 1,
+      maxGlobal: 10,
+    });
+
+    await compileDiff(database, SESSION, request(), { limiter });
+    const blocked = await compileDiff(database, SESSION, request(), { limiter });
+
+    expect(errorCode(blocked)).toBe("rate_limited");
+    expect(blocked.ok ? 0 : blocked.error.status).toBe(429);
+    expect(blocked.ok ? 0 : blocked.error.retryAfterSeconds).toBeGreaterThan(0);
+  });
+
+  it("releases the concurrency slot when the model call fails", async () => {
+    process.env.FIREWORKS_API_KEY = "test-key";
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => {
+        throw new Error("boom");
+      }),
+    );
+    const limiter = new RateLimiter({
+      windowMs: 60_000,
+      maxPerSession: 5,
+      maxConcurrentPerSession: 1,
+      maxGlobal: 10,
+    });
+
+    await compileDiff(database, SESSION, request(), { limiter });
+    const second = await compileDiff(database, SESSION, request(), { limiter });
+
+    expect(errorCode(second)).toBe("model_network");
+  });
+
   it("calls the endpoint, measures the run and verifies the diff", async () => {
     process.env.FIREWORKS_API_KEY = "test-key";
 
@@ -134,19 +216,37 @@ describe("compile with a model key", () => {
 
     const result = await compileDiff(database, SESSION, request());
 
-    expect(errorCode(result)).toBe("model_unreachable");
+    expect(errorCode(result)).toBe("model_network");
   });
 
   it("reports an error status from the endpoint", async () => {
     process.env.FIREWORKS_API_KEY = "test-key";
     vi.stubGlobal(
       "fetch",
-      vi.fn(async () => new Response("rate limited", { status: 429 })),
+      vi.fn(async () => new Response("secret upstream detail: org-1234", { status: 429 })),
+    );
+
+    const result = await compileDiff(database, SESSION, request());
+    const serialized = JSON.stringify(result);
+
+    expect(errorCode(result)).toBe("model_upstream_status");
+    expect(result.ok ? 0 : result.error.status).toBe(502);
+    expect(result.ok ? "" : result.error.message).toContain("429");
+    expect(serialized).not.toContain("org-1234");
+  });
+
+  it("reports a timeout without leaking details", async () => {
+    process.env.FIREWORKS_API_KEY = "test-key";
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => {
+        throw new DOMException("The operation timed out", "TimeoutError");
+      }),
     );
 
     const result = await compileDiff(database, SESSION, request());
 
-    expect(errorCode(result)).toBe("model_unreachable");
-    expect(result.ok ? "" : result.error.message).toContain("429");
+    expect(errorCode(result)).toBe("model_timeout");
+    expect(result.ok ? 0 : result.error.status).toBe(504);
   });
 });

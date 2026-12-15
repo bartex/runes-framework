@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import type {
   ActionDef,
   AppGraph,
@@ -11,10 +11,11 @@ import type {
   Scalar,
   StoredRecord,
 } from "@/lib/runes/schema";
-
-type EntityTableBlockDef = Extract<DashboardBlockDef, { type: "entity_table" }>;
+import { draftPayload, recordActionDraftKey } from "@/lib/ui/drafts";
 import { useRunes } from "../runes-context";
 import { FieldInput, type FieldOption } from "./FieldInput";
+
+type EntityTableBlockDef = Extract<DashboardBlockDef, { type: "entity_table" }>;
 
 interface EntityTableBlockProps {
   block: EntityTableBlockDef;
@@ -34,9 +35,8 @@ function labelOf(record: StoredRecord): string {
 }
 
 export function EntityTableBlock({ block }: EntityTableBlockProps) {
-  const { graph, records, drafts, setDraft, clearDraft, runAction } = useRunes();
+  const { graph, records } = useRunes();
   const [modal, setModal] = useState<ModalState | null>(null);
-  const [error, setError] = useState<{ message: string; fields: string[] } | null>(null);
 
   const entity = graph.entities.find((candidate) => candidate.id === block.entityId);
 
@@ -65,8 +65,6 @@ export function EntityTableBlock({ block }: EntityTableBlockProps) {
     (action) => action.entityId === entity.id && action.mutationType !== "create",
   );
 
-  const draftKey = modal === null ? "" : `action_${modal.action.id}`;
-  const draft = drafts[draftKey] ?? {};
   const draftOptions = referenceOptions(graph, records, entity);
 
   return (
@@ -113,10 +111,7 @@ export function EntityTableBlock({ block }: EntityTableBlockProps) {
                           type="button"
                           data-rune-id={`action_${action.id}`}
                           className="rounded-[calc(var(--r-radius)*0.5)] border border-[var(--r-border)] px-1.5 py-0.5 font-mono text-[10px] text-[var(--r-text-muted)] transition-colors hover:border-[var(--r-accent)] hover:text-[var(--r-accent)]"
-                          onClick={() => {
-                            setError(null);
-                            setModal({ action, record });
-                          }}
+                          onClick={() => setModal({ action, record })}
                         >
                           {action.label}
                         </button>
@@ -131,68 +126,14 @@ export function EntityTableBlock({ block }: EntityTableBlockProps) {
       </div>
 
       {modal === null ? null : (
-        <div
-          className="fixed inset-0 z-40 flex items-center justify-center bg-black/60 p-6"
-          onClick={() => setModal(null)}
-        >
-          <div
-            className="w-full max-w-md rounded-[var(--r-radius)] border border-[var(--r-border)] bg-[var(--r-surface)] p-4 shadow-2xl"
-            onClick={(event) => event.stopPropagation()}
-          >
-            <p className="mb-1 text-sm font-medium text-[var(--r-text)]">{modal.action.label}</p>
-            <p className="mb-3 font-mono text-[10px] text-[var(--r-text-muted)]">
-              {labelOf(modal.record)}
-            </p>
-
-            <div className="flex flex-col gap-2">
-              {entity.fields.map((field) => (
-                <FieldInput
-                  key={field.id}
-                  field={field}
-                  value={draft[field.id]}
-                  options={draftOptions.get(field.id)}
-                  invalid={error?.fields.includes(field.id) === true}
-                  onChange={(value) => setDraft(draftKey, field.id, value)}
-                />
-              ))}
-            </div>
-
-            {error === null ? null : (
-              <p className="mt-3 font-mono text-[11px] text-[var(--r-danger)]">{error.message}</p>
-            )}
-
-            <div className="mt-4 flex justify-end gap-2">
-              <button
-                type="button"
-                className="rounded-[calc(var(--r-radius)*0.5)] border border-[var(--r-border)] px-3 py-1 text-xs text-[var(--r-text-muted)]"
-                onClick={() => setModal(null)}
-              >
-                Cancel
-              </button>
-              <button
-                type="button"
-                className="rounded-[calc(var(--r-radius)*0.5)] border border-[var(--r-accent)] bg-[var(--r-accent)] px-3 py-1 text-xs text-[var(--r-bg)]"
-                onClick={async () => {
-                  const payload = pickDefined(draft);
-                  const outcome = await runAction(modal.action.id, modal.record.id, payload);
-
-                  if (outcome.ok) {
-                    setModal(null);
-                    clearDraft(draftKey);
-                    return;
-                  }
-
-                  setError({
-                    message: outcome.message ?? "Rejected",
-                    fields: outcome.fields ?? [],
-                  });
-                }}
-              >
-                {modal.action.label}
-              </button>
-            </div>
-          </div>
-        </div>
+        <ActionModal
+          key={recordActionDraftKey(modal.action.id, modal.record.id)}
+          entity={entity}
+          action={modal.action}
+          record={modal.record}
+          options={draftOptions}
+          onClose={() => setModal(null)}
+        />
       )}
     </div>
   );
@@ -282,16 +223,125 @@ function referenceOptions(
   return options;
 }
 
-function pickDefined(draft: RecordData): RecordData {
-  const payload: RecordData = {};
-
-  for (const [key, value] of Object.entries(draft)) {
-    if (value === undefined) {
-      continue;
-    }
-
-    payload[key] = value;
+function modalFields(entity: EntityDef, action: ActionDef): FieldDef[] {
+  if (action.mutationType !== "transition") {
+    return entity.fields;
   }
 
-  return payload;
+  const guardFields = new Set(
+    action.guards.filter((guard) => guard.type !== "forbid_when").map((guard) => guard.field),
+  );
+
+  return entity.fields.filter(
+    (field) => guardFields.has(field.id) && field.id !== action.targetField,
+  );
+}
+
+interface ActionModalProps {
+  entity: EntityDef;
+  action: ActionDef;
+  record: StoredRecord;
+  options: Map<string, FieldOption[]>;
+  onClose: () => void;
+}
+
+function ActionModal({ entity, action, record, options, onClose }: ActionModalProps) {
+  const { drafts, setDraft, clearDraft, runAction } = useRunes();
+  const [error, setError] = useState<{ message: string; fields: string[] } | null>(null);
+  const [submitting, setSubmitting] = useState(false);
+
+  const draftKey = recordActionDraftKey(action.id, record.id);
+  const values: RecordData = drafts[draftKey]?.values ?? {};
+  const fields = modalFields(entity, action);
+
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        onClose();
+      }
+    };
+
+    window.addEventListener("keydown", onKeyDown);
+
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [onClose]);
+
+  const submit = async () => {
+    if (submitting) {
+      return;
+    }
+
+    setSubmitting(true);
+
+    try {
+      const outcome = await runAction(action.id, record.id, draftPayload(drafts[draftKey]));
+
+      if (outcome.ok) {
+        clearDraft(draftKey);
+        onClose();
+        return;
+      }
+
+      setError({ message: outcome.message ?? "Rejected", fields: outcome.fields ?? [] });
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  return (
+    <div
+      className="fixed inset-0 z-40 flex items-center justify-center bg-black/60 p-6"
+      onClick={onClose}
+    >
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-label={action.label}
+        className="w-full max-w-md rounded-[var(--r-radius)] border border-[var(--r-border)] bg-[var(--r-surface)] p-4 shadow-2xl"
+        onClick={(event) => event.stopPropagation()}
+      >
+        <p className="mb-1 text-sm font-medium text-[var(--r-text)]">{action.label}</p>
+        <p className="mb-3 font-mono text-[10px] text-[var(--r-text-muted)]">{labelOf(record)}</p>
+
+        {fields.length === 0 ? (
+          <p className="text-xs text-[var(--r-text-muted)]">No input needed for this action.</p>
+        ) : (
+          <div className="flex flex-col gap-2">
+            {fields.map((field) => (
+              <FieldInput
+                key={field.id}
+                field={field}
+                value={values[field.id]}
+                options={options.get(field.id)}
+                invalid={error?.fields.includes(field.id) === true}
+                onChange={(value: Scalar) => setDraft(draftKey, entity.id, field.id, value)}
+              />
+            ))}
+          </div>
+        )}
+
+        {error === null ? null : (
+          <p className="mt-3 font-mono text-[11px] text-[var(--r-danger)]">{error.message}</p>
+        )}
+
+        <div className="mt-4 flex justify-end gap-2">
+          <button
+            type="button"
+            className="rounded-[calc(var(--r-radius)*0.5)] border border-[var(--r-border)] px-3 py-1 text-xs text-[var(--r-text-muted)]"
+            onClick={onClose}
+          >
+            Cancel
+          </button>
+          <button
+            type="button"
+            disabled={submitting}
+            className="rounded-[calc(var(--r-radius)*0.5)] border border-[var(--r-accent)] bg-[var(--r-accent)] px-3 py-1 text-xs text-[var(--r-bg)] disabled:opacity-40"
+            onClick={() => void submit()}
+          >
+            {submitting ? "…" : action.label}
+          </button>
+        </div>
+      </div>
+    </div>
+  );
 }

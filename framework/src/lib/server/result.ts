@@ -3,6 +3,7 @@ export interface ServiceError {
   code: string;
   message: string;
   details?: unknown;
+  retryAfterSeconds?: number;
 }
 
 export type ServiceResult<T> = { ok: true; data: T } | { ok: false; error: ServiceError };

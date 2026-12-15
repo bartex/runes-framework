@@ -49,6 +49,30 @@ function valueToY(value: number, min: number, max: number): number {
   return PADDING_Y + (1 - (value - min) / span) * usableHeight;
 }
 
+function shortAsset(assetId: string): string {
+  return assetId.replace("asset-", "");
+}
+
+function latestValue(entry: Series): number {
+  return entry.points.at(-1)?.value ?? Number.NEGATIVE_INFINITY;
+}
+
+function pickHeadlineSeries(series: readonly Series[], threshold: number | undefined) {
+  if (series.length === 0) {
+    return undefined;
+  }
+
+  const ranked = [...series].sort((first, second) => latestValue(second) - latestValue(first));
+
+  if (threshold === undefined) {
+    return ranked[0];
+  }
+
+  const breaching = ranked.find((entry) => latestValue(entry) > threshold);
+
+  return breaching ?? ranked[0];
+}
+
 export function TimeseriesBlock({ block }: TimeseriesBlockProps) {
   const { telemetry } = useRunes();
   const [hover, setHover] = useState<HoverPoint | null>(null);
@@ -74,6 +98,8 @@ export function TimeseriesBlock({ block }: TimeseriesBlockProps) {
       .sort((first, second) => first.assetId.localeCompare(second.assetId));
   }, [telemetry, block.metricKey]);
 
+  const threshold = block.config.threshold;
+
   const stats = useMemo(() => {
     const values = series.flatMap((entry) => entry.points.map((point) => point.value));
 
@@ -81,14 +107,18 @@ export function TimeseriesBlock({ block }: TimeseriesBlockProps) {
       return null;
     }
 
+    const headline = pickHeadlineSeries(series, threshold);
+    const headlineLatest = headline?.points.at(-1)?.value ?? null;
+
     return {
       min: Math.min(...values),
       max: Math.max(...values),
-      latest: series[0]?.points.at(-1)?.value ?? null,
+      latest: headlineLatest,
+      latestAsset: headline?.assetId ?? null,
+      breached: threshold !== undefined && headlineLatest !== null && headlineLatest > threshold,
     };
-  }, [series]);
+  }, [series, threshold]);
 
-  const threshold = block.config.threshold;
   const pointCount = Math.max(...series.map((entry) => entry.points.length), DEFAULT_POINTS);
   const lowest = stats === null ? 0 : Math.min(stats.min, threshold ?? stats.min);
   const highest = stats === null ? 1 : Math.max(stats.max, threshold ?? stats.max);
@@ -108,7 +138,13 @@ export function TimeseriesBlock({ block }: TimeseriesBlockProps) {
         {stats === null ? null : (
           <div className="flex gap-3 font-mono text-[10px] text-[var(--r-text-muted)]">
             <span>
-              latest <span className="text-[var(--r-text)]">{stats.latest?.toFixed(1)}</span>
+              latest{" "}
+              <span className={stats.breached ? "text-[var(--r-danger)]" : "text-[var(--r-text)]"}>
+                {stats.latest?.toFixed(1)}
+              </span>
+              {stats.latestAsset === null ? null : (
+                <span className="ml-1">{shortAsset(stats.latestAsset)}</span>
+              )}
             </span>
             <span>
               min <span className="text-[var(--r-text)]">{stats.min.toFixed(1)}</span>

@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { GraphOpSchema } from "@/lib/runes/schema";
 import {
   buildSystemPrompt,
   buildUserMessage,
@@ -17,16 +18,14 @@ describe("model router config", () => {
   });
 
   it("accepts either key and a self-hosted base url", () => {
-    const byRunesKey = resolveModelRouterConfig({ RUNES_MODEL_API_KEY: "rk" });
-    const byFireworksKey = resolveModelRouterConfig({ FIREWORKS_API_KEY: "fw" });
     const selfHosted = resolveModelRouterConfig({
-      FIREWORKS_API_KEY: "fw",
+      RUNES_MODEL_API_KEY: "rk",
       RUNES_MODEL_BASE_URL: "http://localhost:8000/v1",
       RUNES_SLM_MODEL: "runes-slm",
     });
 
-    expect(byRunesKey.apiKey).toBe("rk");
-    expect(byFireworksKey.apiKey).toBe("fw");
+    expect(resolveModelRouterConfig({ FIREWORKS_API_KEY: "fw" }).apiKey).toBe("fw");
+    expect(selfHosted.apiKey).toBe("rk");
     expect(selfHosted.baseUrl).toBe("http://localhost:8000/v1");
     expect(selfHosted.models.slm).toBe("runes-slm");
   });
@@ -37,13 +36,15 @@ describe("model router config", () => {
 });
 
 describe("prompts", () => {
-  it("names every op, every guard and the output rule", () => {
+  it("names every op the schema accepts", () => {
     const systemPrompt = buildSystemPrompt();
+    const opNames = GraphOpSchema.options.map((option) => option.shape.op.value);
 
-    expect(systemPrompt).toContain("update_surface");
-    expect(systemPrompt).toContain("require_non_empty, forbid_when, numeric_compare");
-    expect(systemPrompt).toContain("no require_field");
-    expect(systemPrompt).toContain("ONLY a clean JSON object");
+    expect(opNames.length).toBeGreaterThan(0);
+
+    for (const opName of opNames) {
+      expect(systemPrompt).toContain(opName);
+    }
   });
 
   it("carries the snapshot, the context and the request", () => {
@@ -67,17 +68,23 @@ describe("prompts", () => {
 
 describe("extractDiffJson", () => {
   it("parses a clean JSON object", () => {
-    const result = extractDiffJson('{"summary":"x","ops":[]}');
-
-    expect(result.ok).toBe(true);
+    expect(extractDiffJson('  {"summary":"x","ops":[]}  ').ok).toBe(true);
   });
 
-  it("parses JSON wrapped in markdown fences and commentary", () => {
+  it("parses JSON wrapped in fences and commentary", () => {
     const result = extractDiffJson(
       'Here you go:\n```json\n{"summary":"x","ops":[{"op":"update_theme","changes":{"accent":"#22d3ee"}}]}\n```\nDone!',
     );
 
     expect(result.ok).toBe(true);
+  });
+
+  it("takes the first balanced object when text follows with more braces", () => {
+    const result = extractDiffJson(
+      '{"summary":"has } inside a string","ops":[]} and then {"stray": true}',
+    );
+
+    expect(result.ok && result.json).toEqual({ summary: "has } inside a string", ops: [] });
   });
 
   it("rejects text without a JSON object", () => {

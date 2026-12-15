@@ -3,7 +3,7 @@ import type { VerifyResult } from "@/lib/runes/engine";
 export type ModelSlot = "slm" | "base" | "frontier";
 
 export interface CompileResult {
-  mode: "live" | "offline-preset";
+  mode: "live" | "preset" | "offline-preset";
   modelSlot: ModelSlot;
   modelId: string | null;
   metrics: CompileMetrics | null;

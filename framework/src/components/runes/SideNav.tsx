@@ -1,5 +1,6 @@
 "use client";
 
+import { useState } from "react";
 import type { NavItem } from "@/lib/runes/schema";
 import { RuneSurface } from "./RuneSurface";
 import { useRunes } from "./runes-context";
@@ -44,13 +45,77 @@ function badgeCount(
   }).length;
 }
 
+function selectItem(item: NavItem, onSelect: (view: ActiveView) => void): void {
+  if (item.targetType === "entity" && item.entityId !== undefined) {
+    onSelect({ type: "entity", entityId: item.entityId, navItemId: item.id });
+    return;
+  }
+
+  onSelect({ type: "dashboard", navItemId: item.id });
+}
+
+function IconRail({
+  items,
+  onSelect,
+  onExpand,
+}: {
+  items: NavItem[];
+  onSelect: (view: ActiveView) => void;
+  onExpand: () => void;
+}) {
+  return (
+    <RuneSurface
+      runeId="shell_sidebar"
+      kind="shell"
+      className="flex w-12 shrink-0 flex-col items-center gap-1 border-r border-[var(--r-border)] bg-[var(--r-surface)] py-3"
+    >
+      <button
+        type="button"
+        aria-label="Expand navigation"
+        title="Expand navigation"
+        className="mb-3 rounded-[calc(var(--r-radius)*0.6)] px-2 py-1 font-mono text-xs text-[var(--r-accent)] hover:bg-[var(--r-surface-alt)]"
+        onClick={onExpand}
+      >
+        »
+      </button>
+      {items.map((item) => (
+        <RuneSurface
+          key={item.id}
+          runeId={`nav_${item.id}`}
+          kind="nav"
+          title={item.label}
+          className="flex h-8 w-8 items-center justify-center rounded-[calc(var(--r-radius)*0.6)] text-[var(--r-accent)] hover:bg-[var(--r-surface-alt)]"
+          onClick={() => selectItem(item, onSelect)}
+        >
+          {ICONS[item.icon] ?? "•"}
+        </RuneSurface>
+      ))}
+    </RuneSurface>
+  );
+}
+
 export function SideNav({ activeView, onSelect }: SideNavProps) {
   const { graph, records } = useRunes();
+  const [expandedByUser, setExpandedByUser] = useState(false);
   const navigation = graph.navigation;
 
-  if (!navigation.sidebarVisible || navigation.sidebarPosition === "collapsed") {
+  if (!navigation.sidebarVisible) {
     return null;
   }
+
+  const collapsed = navigation.sidebarPosition === "collapsed" && !expandedByUser;
+
+  if (collapsed) {
+    return (
+      <IconRail
+        items={navigation.items}
+        onSelect={onSelect}
+        onExpand={() => setExpandedByUser(true)}
+      />
+    );
+  }
+
+  const canCollapse = navigation.sidebarPosition === "collapsed";
 
   return (
     <RuneSurface
@@ -59,9 +124,21 @@ export function SideNav({ activeView, onSelect }: SideNavProps) {
       className="flex w-56 shrink-0 flex-col gap-1 border-r border-[var(--r-border)] bg-[var(--r-surface)] p-3"
     >
       <div className="mb-4 px-2 pt-1">
-        <p className="font-mono text-[10px] uppercase tracking-[0.2em] text-[var(--r-accent)]">
-          runes
-        </p>
+        <div className="flex items-center justify-between">
+          <p className="font-mono text-[10px] uppercase tracking-[0.2em] text-[var(--r-accent)]">
+            runes
+          </p>
+          {canCollapse ? (
+            <button
+              type="button"
+              aria-label="Collapse navigation"
+              className="font-mono text-xs text-[var(--r-text-muted)] hover:text-[var(--r-accent)]"
+              onClick={() => setExpandedByUser(false)}
+            >
+              «
+            </button>
+          ) : null}
+        </div>
         <p className="text-sm font-semibold leading-tight text-[var(--r-text)]">
           {navigation.brandTitle}
         </p>
@@ -89,14 +166,7 @@ export function SideNav({ activeView, onSelect }: SideNavProps) {
                   ? "bg-[var(--r-surface-alt)] text-[var(--r-text)]"
                   : "text-[var(--r-text-muted)] hover:bg-[var(--r-surface-alt)] hover:text-[var(--r-text)]",
               ].join(" ")}
-              onClick={() => {
-                if (item.targetType === "entity" && item.entityId !== undefined) {
-                  onSelect({ type: "entity", entityId: item.entityId, navItemId: item.id });
-                  return;
-                }
-
-                onSelect({ type: "dashboard", navItemId: item.id });
-              }}
+              onClick={() => selectItem(item, onSelect)}
             >
               <span className="w-4 text-center text-[var(--r-accent)]">
                 {ICONS[item.icon] ?? "•"}
