@@ -7,11 +7,8 @@ import type { CompileResult, ModelSlot } from "@/lib/compile/types";
 import type { CheckStatus } from "@/lib/runes/engine";
 import { humanize } from "@/lib/ui/theme";
 
-const MODEL_LABELS: Record<ModelSlot, string> = {
-  slm: "Runes SLM (Qwen3-8B)",
-  base: "Base Qwen3-8B",
-  frontier: "Frontier",
-};
+const DEFAULT_MODEL_SLOT: ModelSlot = "slm";
+const DEFAULT_MODEL_LABEL = "Runes SLM";
 
 const CMD_KEY = "k";
 
@@ -121,7 +118,6 @@ export function RunesBar({
 }: RunesBarProps) {
   const [prompt, setPrompt] = useState("");
   const [presetMode, setPresetMode] = useState<CompileModeView>("live");
-  const [modelSlot, setModelSlot] = useState<ModelSlot>("slm");
   const [presetId, setPresetId] = useState<string | undefined>(undefined);
   const [drawerOpen, setDrawerOpen] = useState(false);
   const inputRef = useRef<HTMLInputElement>(null);
@@ -153,7 +149,7 @@ export function RunesBar({
     setPrompt(nextPrompt);
     setPresetId(nextPresetId);
     setDrawerOpen(true);
-    onCompile({ prompt: nextPrompt, presetId: nextPresetId, mode, modelSlot });
+    onCompile({ prompt: nextPrompt, presetId: nextPresetId, mode, modelSlot: DEFAULT_MODEL_SLOT });
   };
 
   const hasResult = compileResult !== null || compileError !== null || compiling;
@@ -170,7 +166,7 @@ export function RunesBar({
             <div className="mb-3 flex items-center justify-between gap-3">
               <h3 className="text-sm">
                 {compileResult === null
-                  ? "Compiling the change"
+                  ? "Running the change"
                   : diffSummaryOf(compileResult.diff)}
               </h3>
               <button
@@ -186,7 +182,7 @@ export function RunesBar({
             {compiling ? (
               <p className="flex items-center gap-2 py-6 text-sm" role="status">
                 <Loader2 size={16} className="animate-spin text-[var(--r-accent)]" />
-                Compiling with {MODEL_LABELS[modelSlot]}
+                Running with {DEFAULT_MODEL_LABEL}
               </p>
             ) : null}
 
@@ -203,7 +199,7 @@ export function RunesBar({
                     className="btn btn--ghost btn--sm"
                     onClick={() => {
                       setPresetMode("preset");
-                      onCompile({ prompt, presetId, mode: "preset", modelSlot });
+                      onCompile({ prompt, presetId, mode: "preset", modelSlot: DEFAULT_MODEL_SLOT });
                     }}
                   >
                     Run the instant preset instead
@@ -244,7 +240,7 @@ export function RunesBar({
                       {RESULT_MODE_LABELS[compileResult.mode]}
                     </span>
                     <span className="truncate">
-                      {compileResult.modelId ?? MODEL_LABELS[compileResult.modelSlot]}
+                      {compileResult.modelId ?? DEFAULT_MODEL_LABEL}
                     </span>
                   </p>
                   <details className="mt-3">
@@ -362,19 +358,6 @@ export function RunesBar({
               <Command size={10} />K
             </kbd>
 
-            <select
-              value={modelSlot}
-              aria-label="Model"
-              className="input w-auto"
-              onChange={(event) => setModelSlot(event.target.value as ModelSlot)}
-            >
-              {Object.entries(MODEL_LABELS).map(([slot, label]) => (
-                <option key={slot} value={slot}>
-                  {label}
-                </option>
-              ))}
-            </select>
-
             <button
               type="button"
               disabled={compiling || prompt.trim().length === 0}
@@ -386,7 +369,7 @@ export function RunesBar({
               ) : (
                 <CornerDownLeft size={14} />
               )}
-              Compile
+              Run
             </button>
           </div>
 

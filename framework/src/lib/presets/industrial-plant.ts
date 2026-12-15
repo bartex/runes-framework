@@ -211,7 +211,7 @@ export const industrialPlantGraph = AppGraphSchema.parse({
     density: "comfortable",
   },
   navigation: {
-    brandTitle: "Runes Plant Ops",
+    brandTitle: "Plant Ops",
     sidebarVisible: true,
     sidebarPosition: "left",
     items: [

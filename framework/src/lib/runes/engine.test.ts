@@ -92,7 +92,7 @@ describe("inspect", () => {
     expect(snapshot).toContain('close_alarm alarm transition status="closed"');
     expect(snapshot).toContain("require_non_empty(note)");
     expect(snapshot).toContain("theme: bg=#f2f2f3");
-    expect(snapshot).toContain('navigation: brand="Runes Plant Ops" sidebar=left visible=true');
+    expect(snapshot).toContain('navigation: brand="Plant Ops" sidebar=left visible=true');
     expect(snapshot).toContain('- nav_alarms "Alarms" icon=bell -> entity:alarm badge=alarm:open');
     expect(snapshot).toContain("surfaces registered: shell_sidebar shell_header");
     expect(snapshot).toContain("canvas 12 cols, next_free_y=9");
