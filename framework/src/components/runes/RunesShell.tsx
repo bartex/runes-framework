@@ -126,6 +126,23 @@ export function RunesShell() {
   }, []);
 
   useEffect(() => {
+    if (!inspectMode) {
+      return;
+    }
+
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        setInspectMode(false);
+        setHoverRune(null);
+      }
+    };
+
+    window.addEventListener("keydown", handleKeyDown);
+
+    return () => window.removeEventListener("keydown", handleKeyDown);
+  }, [inspectMode]);
+
+  useEffect(() => {
     return () => {
       if (noticeTimer.current !== null) {
         clearTimeout(noticeTimer.current);
@@ -394,7 +411,10 @@ export function RunesShell() {
           history={session.history}
           viewLabel={viewLabel}
           inspectMode={inspectMode}
-          onToggleInspect={() => setInspectMode((current) => !current)}
+          onToggleInspect={() => {
+            setInspectMode((current) => !current);
+            setHoverRune(null);
+          }}
           onRollback={handleRollback}
           onReset={handleReset}
           liveInference={session.runtime.liveInference}

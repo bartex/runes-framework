@@ -75,7 +75,7 @@ export function Header({
         </nav>
       </div>
 
-      <div className="ml-auto flex min-w-0 items-center gap-2">
+      <div data-rune-ignore-inspect="" className="ml-auto flex min-w-0 items-center gap-2">
         {draftNotice === null ? null : (
           <span role="status" className="chip">
             <span className="dot" style={{ background: "var(--r-success)" }} />

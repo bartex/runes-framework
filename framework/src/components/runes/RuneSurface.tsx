@@ -58,6 +58,11 @@ export function RuneSurface({
     }
 
     const target = event.target as HTMLElement;
+
+    if (target.closest("[data-rune-ignore-inspect]") !== null) {
+      return;
+    }
+
     const owningSurface = target.closest("[data-rune-surface]");
 
     if (owningSurface !== event.currentTarget) {
@@ -87,6 +92,12 @@ export function RuneSurface({
     }
 
     const target = event.target as HTMLElement;
+
+    if (target.closest("[data-rune-ignore-inspect]") !== null) {
+      setHoverRune(null);
+      return;
+    }
+
     const owningSurface = target.closest("[data-rune-surface]");
 
     if (owningSurface !== event.currentTarget) {
