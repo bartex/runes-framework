@@ -382,7 +382,14 @@ function checkUpdateBlock(
     return { errors, warnings: [] };
   }
 
-  const errors = validateBlock(graph, parsed.data, graph.dashboardBlocks, path, knownMetrics);
+  const errors = validateBlock(
+    graph,
+    parsed.data,
+    graph.dashboardBlocks,
+    path,
+    knownMetrics,
+    false,
+  );
   return { errors, warnings: [] };
 }
 

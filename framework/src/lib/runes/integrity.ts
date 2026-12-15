@@ -450,8 +450,14 @@ export function validateBlock(
   otherBlocks: readonly DashboardBlockDef[],
   path: string,
   knownMetrics?: readonly string[],
+  checkLayout = true,
 ): VerifyIssue[] {
   const dataIssues = validateBlockData(graph, block, knownMetrics, path);
+
+  if (!checkLayout) {
+    return dataIssues;
+  }
+
   const layoutIssues = validateBlockLayout(block, otherBlocks, path);
 
   return [...dataIssues, ...layoutIssues];

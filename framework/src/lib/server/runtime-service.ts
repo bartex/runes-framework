@@ -21,6 +21,7 @@ import {
   type SessionState,
 } from "@/lib/db/session-store";
 import { industrialPlantPreset } from "@/lib/presets/industrial-plant";
+import { resolveModelRouterConfig } from "@/lib/compile/model-router";
 import {
   apply,
   evaluateWriteGuards,
@@ -70,6 +71,19 @@ const RunActionRequestSchema = z.strictObject({
   recordId: z.string().min(1).max(128).optional(),
   payload: RecordDataSchema.default({}),
 });
+
+export interface RuntimeInfo {
+  liveInference: boolean;
+  models: {
+    slm: string;
+    base: string;
+    frontier: string;
+  };
+}
+
+export interface SessionResponse extends SessionState {
+  runtime: RuntimeInfo;
+}
 
 export interface VerifyResponse {
   version: number;
@@ -181,21 +195,35 @@ function entityIdsOf(graph: AppGraph): string[] {
   return graph.entities.map((entity) => entity.id);
 }
 
+function runtimeInfo(): RuntimeInfo {
+  const config = resolveModelRouterConfig(process.env);
+
+  return {
+    liveInference: config.apiKey !== null,
+    models: config.models,
+  };
+}
+
+function withRuntime(state: SessionState): SessionResponse {
+  return { ...state, runtime: runtimeInfo() };
+}
+
 export function openSession(
   database: RunesDatabase,
   sessionId: string,
-): ServiceResult<SessionState> {
+): ServiceResult<SessionResponse> {
   ensureSession(database, sessionId, ACTIVE_PRESET);
 
-  const state = loadSessionState(database, sessionId);
-  return succeed(state);
+  return succeed(withRuntime(loadSessionState(database, sessionId)));
 }
 
-export function resetDemo(database: RunesDatabase, sessionId: string): ServiceResult<SessionState> {
+export function resetDemo(
+  database: RunesDatabase,
+  sessionId: string,
+): ServiceResult<SessionResponse> {
   resetSession(database, sessionId, ACTIVE_PRESET);
 
-  const state = loadSessionState(database, sessionId);
-  return succeed(state);
+  return succeed(withRuntime(loadSessionState(database, sessionId)));
 }
 
 export function verifyGraphDiff(

@@ -4,6 +4,7 @@ import { CRITICAL_TURBINE_ALARM_ID } from "@/lib/presets/industrial-plant";
 import { workOrdersDiff } from "@/lib/presets/industrial-plant-diffs";
 import { SESSION_COOKIE, SESSION_HEADER } from "@/lib/http/session";
 import { POST as runActionRoute } from "./actions/[actionId]/route";
+import { POST as compileRoute } from "./compile/route";
 import { POST as applyRoute } from "./graph/apply/route";
 import { POST as resetRoute } from "./session/reset/route";
 import { GET as sessionRoute } from "./session/route";
@@ -92,6 +93,31 @@ describe("session isolation over HTTP", () => {
 });
 
 describe("hero flow over HTTP", () => {
+  it("compiles an offline preset and refuses null context fields", async () => {
+    const ok = await compileRoute(
+      jsonRequest(
+        "/api/compile",
+        { prompt: "Add work orders", presetId: "work-orders-module", modelSlot: "slm" },
+        sessionHeaders(TEST_SESSION),
+      ),
+    );
+    const okBody = await ok.json();
+
+    expect(ok.status).toBe(200);
+    expect(okBody.mode).toBe("offline-preset");
+    expect(okBody.verification.ok).toBe(true);
+
+    const withNull = await compileRoute(
+      jsonRequest(
+        "/api/compile",
+        { prompt: "x", presetId: "work-orders-module", targetRuneId: null },
+        sessionHeaders(TEST_SESSION),
+      ),
+    );
+
+    expect(withNull.status).toBe(400);
+  });
+
   it("applies the diff, opens a work order and blocks closing it without a root cause", async () => {
     const applyResponse = await applyRoute(
       jsonRequest(

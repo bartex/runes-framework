@@ -1,0 +1,426 @@
+"use client";
+
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import type { SessionResponse } from "@/lib/server/runtime-service";
+import type { CompileResult } from "@/lib/compile/types";
+import type { RecordData, Scalar } from "@/lib/runes/schema";
+import { themeToCssVars } from "@/lib/ui/theme";
+import { DashboardCanvas } from "./DashboardCanvas";
+import { Header } from "./Header";
+import { RunesBar, type CompileRequestView } from "./RunesBar";
+import { SideNav, type ActiveView } from "./SideNav";
+import { EntityTableBlock } from "./blocks/EntityTableBlock";
+import { RuneSurface } from "./RuneSurface";
+import { RunesProvider, type ActionOutcome, type HoverRune } from "./runes-context";
+
+interface ApiCall {
+  ok: boolean;
+  status: number;
+  data: unknown;
+}
+
+const NOTICE_TIMEOUT_MS = 6000;
+
+async function callApi(path: string, body?: unknown, method = "POST"): Promise<ApiCall> {
+  const response = await fetch(path, {
+    method,
+    headers: body === undefined ? undefined : { "content-type": "application/json" },
+    body: body === undefined ? undefined : JSON.stringify(body),
+    cache: "no-store",
+  });
+
+  const data = (await response.json().catch(() => null)) as unknown;
+
+  return { ok: response.ok, status: response.status, data };
+}
+
+interface DetailEntry {
+  field?: unknown;
+  message?: unknown;
+}
+
+function readDetails(details: unknown): DetailEntry[] {
+  if (!Array.isArray(details)) {
+    return [];
+  }
+
+  return details.filter(
+    (entry): entry is DetailEntry => typeof entry === "object" && entry !== null,
+  );
+}
+
+function errorOf(data: unknown): { ok: false; message: string; fields: string[] } {
+  if (typeof data !== "object" || data === null) {
+    return { ok: false, message: "Rejected", fields: [] };
+  }
+
+  const error = (data as { error?: { message?: string; details?: unknown } }).error;
+  const entries = readDetails(error?.details);
+
+  const fields = entries
+    .map((entry) => entry.field)
+    .filter((field): field is string => typeof field === "string");
+
+  const specificMessages = entries
+    .map((entry) => entry.message)
+    .filter((message): message is string => typeof message === "string");
+
+  const message =
+    specificMessages.length > 0 ? specificMessages.join(" · ") : (error?.message ?? "Rejected");
+
+  return { ok: false, message, fields };
+}
+
+function hasDraftContent(drafts: Record<string, RecordData>): boolean {
+  return Object.values(drafts).some((draft) =>
+    Object.values(draft).some((value) => value !== undefined && value !== null && value !== ""),
+  );
+}
+
+export function RunesShell() {
+  const [session, setSession] = useState<SessionResponse | null>(null);
+  const [drafts, setDrafts] = useState<Record<string, RecordData>>({});
+  const [inspectMode, setInspectMode] = useState(false);
+  const [pinnedRuneId, setPinnedRuneId] = useState<string | null>(null);
+  const [hoverRune, setHoverRune] = useState<HoverRune | null>(null);
+  const [pinnedRecord, setPinnedRecord] = useState<{ recordId: string; label: string } | null>(
+    null,
+  );
+  const [activeView, setActiveView] = useState<ActiveView>({ type: "dashboard" });
+  const [compileResult, setCompileResult] = useState<CompileResult | null>(null);
+  const [compileError, setCompileError] = useState<string | null>(null);
+  const [compiling, setCompiling] = useState(false);
+  const [autoApply, setAutoApply] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [banner, setBanner] = useState<string | null>(null);
+  const [draftNotice, setDraftNotice] = useState<string | null>(null);
+  const noticeTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const reload = useCallback(async () => {
+    const call = await callApi("/api/session", undefined, "GET");
+
+    if (!call.ok) {
+      setBanner("The session could not be loaded");
+      return;
+    }
+
+    setSession(call.data as SessionResponse);
+  }, []);
+
+  useEffect(() => {
+    let cancelled = false;
+
+    callApi("/api/session", undefined, "GET").then((call) => {
+      if (cancelled) {
+        return;
+      }
+
+      if (!call.ok) {
+        setBanner("The session could not be loaded");
+        return;
+      }
+
+      setSession(call.data as SessionResponse);
+    });
+
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      if (noticeTimer.current !== null) {
+        clearTimeout(noticeTimer.current);
+      }
+    };
+  }, []);
+
+  const graph = session?.graph ?? null;
+
+  const flashDraftNotice = useCallback(
+    (version: number) => {
+      if (!hasDraftContent(drafts)) {
+        return;
+      }
+
+      setDraftNotice(`v${version} active · draft preserved`);
+
+      if (noticeTimer.current !== null) {
+        clearTimeout(noticeTimer.current);
+      }
+
+      noticeTimer.current = setTimeout(() => setDraftNotice(null), NOTICE_TIMEOUT_MS);
+    },
+    [drafts],
+  );
+
+  const applyDiff = useCallback(
+    async (diff: unknown, expectedVersion: number) => {
+      setBusy(true);
+
+      const call = await callApi("/api/graph/apply", { diff, expectedVersion });
+
+      setBusy(false);
+
+      if (!call.ok) {
+        setBanner(errorOf(call.data).message);
+        return;
+      }
+
+      const applied = call.data as { graph: { version: number } };
+      flashDraftNotice(applied.graph.version);
+      await reload();
+    },
+    [flashDraftNotice, reload],
+  );
+
+  const runAction = useCallback(
+    async (
+      actionId: string,
+      recordId: string | undefined,
+      payload: RecordData,
+    ): Promise<ActionOutcome> => {
+      const call = await callApi(`/api/actions/${actionId}`, { recordId, payload });
+
+      if (!call.ok) {
+        return errorOf(call.data);
+      }
+
+      await reload();
+      return { ok: true };
+    },
+    [reload],
+  );
+
+  const createRecord = useCallback(
+    async (entityId: string, data: RecordData): Promise<ActionOutcome> => {
+      const call = await callApi(`/api/records/${entityId}`, { data });
+
+      if (!call.ok) {
+        return errorOf(call.data);
+      }
+
+      await reload();
+      return { ok: true };
+    },
+    [reload],
+  );
+
+  const setDraft = useCallback((formKey: string, field: string, value: Scalar) => {
+    setDrafts((current) => {
+      const next = { ...current };
+
+      next[formKey] = { ...(current[formKey] ?? {}), [field]: value };
+
+      return next;
+    });
+  }, []);
+
+  const clearDraft = useCallback((formKey: string) => {
+    setDrafts((current) => {
+      const next = { ...current };
+      delete next[formKey];
+
+      return next;
+    });
+  }, []);
+
+  const contextValue = useMemo(() => {
+    if (graph === null) {
+      return null;
+    }
+
+    return {
+      graph,
+      records: session?.records ?? [],
+      telemetry: session?.telemetry ?? [],
+      drafts,
+      setDraft,
+      clearDraft,
+      runAction,
+      createRecord,
+      inspectMode,
+      pinnedRuneId,
+      pinRune: setPinnedRuneId,
+      hoverRune,
+      setHoverRune,
+      evolveFrom: (recordId: string, entityId: string, label: string) => {
+        setPinnedRecord({ recordId, label: `${label} (${entityId})` });
+        setPinnedRuneId(null);
+      },
+    };
+  }, [
+    graph,
+    session?.records,
+    session?.telemetry,
+    drafts,
+    setDraft,
+    clearDraft,
+    runAction,
+    createRecord,
+    inspectMode,
+    pinnedRuneId,
+    hoverRune,
+  ]);
+
+  if (session === null || graph === null || contextValue === null) {
+    return (
+      <div className="flex min-h-screen items-center justify-center bg-[#0b0f14] text-sm text-[#9aa8bd]">
+        {banner === null ? "loading runes…" : banner}
+      </div>
+    );
+  }
+
+  const handleCompile = async (request: CompileRequestView) => {
+    setCompiling(true);
+    setCompileResult(null);
+    setCompileError(null);
+
+    const targetRuneId = pinnedRuneId ?? undefined;
+    const selectedRecordId = pinnedRecord?.recordId ?? undefined;
+
+    const call = await callApi("/api/compile", {
+      prompt: request.prompt,
+      presetId: request.presetId,
+      modelSlot: request.modelSlot,
+      targetRuneId,
+      selectedRecordId,
+    });
+
+    setCompiling(false);
+
+    if (!call.ok) {
+      setCompileError(errorOf(call.data).message);
+      return;
+    }
+
+    const result = call.data as CompileResult;
+    setCompileResult(result);
+
+    if (autoApply && result.verification.ok) {
+      await applyDiff(result.diff, result.version);
+    }
+  };
+
+  const handleRollback = async (version: number) => {
+    setBusy(true);
+
+    const call = await callApi("/api/graph/rollback", {
+      targetVersion: version,
+      expectedVersion: graph.version,
+    });
+
+    setBusy(false);
+
+    if (!call.ok) {
+      setBanner(errorOf(call.data).message);
+      return;
+    }
+
+    await reload();
+  };
+
+  const handleReset = async () => {
+    setBusy(true);
+
+    const call = await callApi("/api/session/reset");
+
+    setBusy(false);
+
+    if (!call.ok) {
+      setBanner(errorOf(call.data).message);
+      return;
+    }
+
+    setDrafts({});
+    setCompileResult(null);
+    setCompileError(null);
+    setPinnedRecord(null);
+    setPinnedRuneId(null);
+    setSession(call.data as SessionResponse);
+  };
+
+  const sidebarOnRight = graph.navigation.sidebarPosition === "right";
+  const entityView =
+    activeView.type === "entity" && activeView.entityId !== undefined
+      ? graph.entities.find((entity) => entity.id === activeView.entityId)
+      : undefined;
+  return (
+    <RunesProvider value={contextValue}>
+      <div className="flex min-h-screen flex-col" style={themeToCssVars(graph.theme)}>
+        <Header
+          history={session.history}
+          inspectMode={inspectMode}
+          onToggleInspect={() => setInspectMode((current) => !current)}
+          onRollback={handleRollback}
+          onReset={handleReset}
+          liveInference={session.runtime.liveInference}
+          draftNotice={draftNotice}
+          busy={busy}
+        />
+
+        {banner === null ? null : (
+          <button
+            type="button"
+            className="bg-[var(--r-danger)] px-4 py-1 text-left font-mono text-xs text-[var(--r-bg)]"
+            onClick={() => setBanner(null)}
+          >
+            {banner} · dismiss
+          </button>
+        )}
+
+        <div className={sidebarOnRight ? "flex flex-row-reverse" : "flex"}>
+          <SideNav activeView={activeView} onSelect={setActiveView} />
+
+          <main className="min-w-0 flex-1 p-4 pb-32">
+            {entityView === undefined ? (
+              <DashboardCanvas />
+            ) : (
+              <RuneSurface
+                runeId={
+                  activeView.navItemId === undefined
+                    ? "shell_sidebar"
+                    : `nav_${activeView.navItemId}`
+                }
+                kind="view"
+                className="min-h-[60vh] rounded-[var(--r-radius)] border border-[var(--r-border)] bg-[var(--r-surface)] p-4"
+              >
+                <EntityTableBlock
+                  block={{
+                    id: `entity_${entityView.id}`,
+                    type: "entity_table",
+                    title: entityView.label,
+                    entityId: entityView.id,
+                    position: { x: 0, y: 0, w: 12, h: 8 },
+                    config: {},
+                  }}
+                />
+              </RuneSurface>
+            )}
+          </main>
+        </div>
+
+        <RunesBar
+          onCompile={handleCompile}
+          onActivate={(result) => void applyDiff(result.diff, result.version)}
+          compiling={compiling}
+          compileResult={compileResult}
+          compileError={compileError}
+          autoApply={autoApply}
+          onToggleAutoApply={() => setAutoApply((current) => !current)}
+          pinnedLabel={pinnedRecord === null ? pinnedRuneId : `evolve · ${pinnedRecord.label}`}
+        />
+
+        {inspectMode && hoverRune !== null ? (
+          <div
+            className="pointer-events-none fixed z-50 rounded border border-[var(--r-accent)] bg-[var(--r-bg)] px-2 py-0.5 font-mono text-[10px] text-[var(--r-accent)]"
+            style={{ left: hoverRune.x + 12, top: hoverRune.y + 12 }}
+          >
+            {hoverRune.runeId} · click to pin
+          </div>
+        ) : null}
+      </div>
+    </RunesProvider>
+  );
+}

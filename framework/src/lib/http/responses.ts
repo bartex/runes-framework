@@ -15,7 +15,7 @@ export type SessionHandler<T> = (
   database: RunesDatabase,
   sessionId: string,
   body: unknown,
-) => ServiceResult<T>;
+) => ServiceResult<T> | Promise<ServiceResult<T>>;
 
 export function toResponse<T>(result: ServiceResult<T>, session: ResolvedSession): NextResponse {
   const response = result.ok
@@ -82,7 +82,7 @@ export async function handleSessionRequest<T>(
 
   try {
     const database = getDatabase();
-    const result = handler(database, session.id, body.data);
+    const result = await handler(database, session.id, body.data);
     return toResponse(result, session);
   } catch (error) {
     console.error("[runes] request failed", error);
