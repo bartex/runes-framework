@@ -91,7 +91,7 @@ describe("inspect", () => {
     expect(snapshot).toContain('- asset "Asset": name:string!');
     expect(snapshot).toContain('close_alarm alarm transition status="closed"');
     expect(snapshot).toContain("require_non_empty(note)");
-    expect(snapshot).toContain("theme: bg=#0b0f14");
+    expect(snapshot).toContain("theme: bg=#f2f2f3");
     expect(snapshot).toContain('navigation: brand="Runes Plant Ops" sidebar=left visible=true');
     expect(snapshot).toContain('- nav_alarms "Alarms" icon=bell -> entity:alarm badge=alarm:open');
     expect(snapshot).toContain("surfaces registered: shell_sidebar shell_header");
@@ -103,7 +103,7 @@ describe("inspect", () => {
     const snapshot = inspect(industrialPlantGraph, ["temperature", "vibration", "pressure"]);
 
     expect(snapshot).toContain("metrics: temperature, vibration, pressure");
-    expect(snapshot).toContain('{unit="°C"}');
+    expect(snapshot).toContain('{unit="°C" threshold=580}');
   });
 
   it("stays inside the token budget after the work order diff", () => {
@@ -491,7 +491,7 @@ describe("verify: theme, navigation and surfaces", () => {
   it("rejects a theme whose text is unreadable", () => {
     const result = verify(
       industrialPlantGraph,
-      diffWith({ op: "update_theme", changes: { text: "#101010" } }),
+      diffWith({ op: "update_theme", changes: { text: "#c8c8cc" } }),
     );
 
     expect(errorCodes(result)).toContain("contrast_too_low");

@@ -3,22 +3,15 @@
 import { useState } from "react";
 import type { DashboardBlockDef, RecordData, Scalar, StoredRecord } from "@/lib/runes/schema";
 import { draftPayload, formDraftKey } from "@/lib/ui/drafts";
+import { recordLabel } from "@/lib/ui/records";
 import { useRunes } from "../runes-context";
+import { BlockHeader } from "./BlockHeader";
 import { FieldInput, type FieldOption } from "./FieldInput";
 
 type ActionFormBlockDef = Extract<DashboardBlockDef, { type: "action_form" }>;
 
 interface ActionFormBlockProps {
   block: ActionFormBlockDef;
-}
-
-const SELECT_CLASS =
-  "w-full rounded-[var(--r-radius)] border border-[var(--r-border)] bg-[var(--r-bg)] px-2 py-1 text-sm text-[var(--r-text)] outline-none focus:border-[var(--r-accent)]";
-
-function labelOf(record: { id: string; data: RecordData }): string {
-  const label = record.data.name ?? record.data.title ?? record.data.label;
-
-  return typeof label === "string" ? label : record.id;
 }
 
 export function ActionFormBlock({ block }: ActionFormBlockProps) {
@@ -34,11 +27,7 @@ export function ActionFormBlock({ block }: ActionFormBlockProps) {
   );
 
   if (action === undefined || entity === undefined) {
-    return (
-      <p className="p-3 font-mono text-xs text-[var(--r-text-muted)]">
-        action {block.config.actionId} is not available
-      </p>
-    );
+    return <p className="text-xs">The action behind this form is not in the graph.</p>;
   }
 
   const formKey = formDraftKey(block.id);
@@ -69,7 +58,7 @@ export function ActionFormBlock({ block }: ActionFormBlockProps) {
 
     const fieldOptions = records
       .filter((record) => record.entityId === relation.toEntity)
-      .map((record) => ({ value: record.id, label: labelOf(record) }));
+      .map((record) => ({ value: record.id, label: recordLabel(record) }));
 
     options.set(field.id, fieldOptions);
   }
@@ -104,60 +93,74 @@ export function ActionFormBlock({ block }: ActionFormBlockProps) {
 
   return (
     <form
-      className="flex h-full flex-col gap-2 overflow-auto"
+      className="scroll-thin @container flex h-full flex-col gap-3 overflow-auto"
       onSubmit={(event) => {
         event.preventDefault();
         void submit();
       }}
     >
-      <p className="text-sm font-medium text-[var(--r-text)]">{block.title}</p>
+      <BlockHeader title={block.title} />
 
       {needsRecord ? (
-        <label className="flex flex-col gap-1 font-mono text-[10px] uppercase tracking-wider text-[var(--r-text-muted)]">
+        <label className="field-label">
           {entity.label}
           <select
-            className={SELECT_CLASS}
+            className="input"
             value={targetRecordId}
             onChange={(event) => setTargetRecordId(event.target.value)}
           >
             <option value="">Choose a {entity.label.toLowerCase()}</option>
             {targetRecords.map((record) => (
               <option key={record.id} value={record.id}>
-                {labelOf(record)}
+                {recordLabel(record)}
               </option>
             ))}
           </select>
         </label>
       ) : null}
 
-      {fields.map((field) => (
-        <FieldInput
-          key={field.id}
-          field={field}
-          value={values[field.id]}
-          options={options.get(field.id)}
-          invalid={error?.fields.includes(field.id) === true}
-          onChange={(value: Scalar) => setDraft(formKey, entity.id, field.id, value)}
-        />
-      ))}
+      <div className="grid grid-cols-1 gap-3 @sm:grid-cols-2">
+        {fields.map((field) => (
+          <FieldInput
+            key={field.id}
+            field={field}
+            value={values[field.id]}
+            options={options.get(field.id)}
+            invalid={error?.fields.includes(field.id) === true}
+            onChange={(value: Scalar) => setDraft(formKey, entity.id, field.id, value)}
+          />
+        ))}
+      </div>
 
       {error === null ? null : (
-        <p className="font-mono text-[11px] text-[var(--r-danger)]">{error.message}</p>
+        <p
+          role="alert"
+          className="flex items-start gap-2 rounded-[var(--r-radius-control)] bg-[var(--r-danger-soft)] px-3 py-2 text-xs font-semibold"
+        >
+          <span className="dot mt-1" style={{ background: "var(--r-danger)" }} />
+          {error.message}
+        </p>
       )}
 
       {notice === null ? null : (
-        <p className="font-mono text-[11px] text-[var(--r-success)]">{notice}</p>
+        <p
+          role="status"
+          className="flex items-center gap-2 rounded-[var(--r-radius-control)] bg-[var(--r-success-soft)] px-3 py-2 text-xs font-semibold"
+        >
+          <span className="dot" style={{ background: "var(--r-success)" }} />
+          {notice}
+        </p>
       )}
 
-      <div className="mt-auto flex items-center justify-between gap-2">
-        <span className="font-mono text-[10px] text-[var(--r-text-muted)]">
-          {Object.keys(payload).length === 0 ? "draft empty" : "draft kept across graph changes"}
+      <div className="mt-auto flex items-center justify-between gap-3 pt-1">
+        <span className="text-xs">
+          {Object.keys(payload).length === 0 ? "" : "Draft is kept while the app changes"}
         </span>
         <button
           type="submit"
           disabled={submitting || missingTarget}
           title={missingTarget ? `Choose a ${entity.label.toLowerCase()} first` : undefined}
-          className="rounded-[calc(var(--r-radius)*0.5)] border border-[var(--r-accent)] bg-[var(--r-accent)] px-3 py-1 text-xs text-[var(--r-bg)] disabled:opacity-40"
+          className="btn btn--primary"
         >
           {submitting ? "…" : action.label}
         </button>

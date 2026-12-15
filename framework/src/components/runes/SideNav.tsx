@@ -1,7 +1,9 @@
 "use client";
 
+import { PanelLeftClose, PanelLeftOpen } from "lucide-react";
 import { useState } from "react";
-import type { NavItem } from "@/lib/runes/schema";
+import type { NavItem, StoredRecord } from "@/lib/runes/schema";
+import { navIcon } from "@/lib/ui/icons";
 import { RuneSurface } from "./RuneSurface";
 import { useRunes } from "./runes-context";
 
@@ -16,18 +18,9 @@ interface SideNavProps {
   onSelect: (view: ActiveView) => void;
 }
 
-const ICONS: Record<string, string> = {
-  gauge: "◴",
-  box: "▣",
-  bell: "◔",
-  wrench: "⚒",
-  activity: "∿",
-};
+const ICON_SIZE = 16;
 
-function badgeCount(
-  item: NavItem,
-  records: readonly { entityId: string; data: Record<string, unknown> }[],
-): number | null {
+function badgeCount(item: NavItem, records: readonly StoredRecord[]): number | null {
   if (item.badgeEntityId === undefined) {
     return null;
   }
@@ -54,12 +47,30 @@ function selectItem(item: NavItem, onSelect: (view: ActiveView) => void): void {
   onSelect({ type: "dashboard", navItemId: item.id });
 }
 
+export function isActiveItem(item: NavItem, activeView: ActiveView): boolean {
+  if (item.targetType === "entity") {
+    return activeView.type === "entity" && activeView.entityId === item.entityId;
+  }
+
+  if (activeView.type !== "dashboard") {
+    return false;
+  }
+
+  if (activeView.navItemId === undefined) {
+    return item.id === "overview";
+  }
+
+  return activeView.navItemId === item.id;
+}
+
 function IconRail({
   items,
+  activeView,
   onSelect,
   onExpand,
 }: {
   items: NavItem[];
+  activeView: ActiveView;
   onSelect: (view: ActiveView) => void;
   onExpand: () => void;
 }) {
@@ -67,29 +78,41 @@ function IconRail({
     <RuneSurface
       runeId="shell_sidebar"
       kind="shell"
-      className="flex w-12 shrink-0 flex-col items-center gap-1 border-r border-[var(--r-border)] bg-[var(--r-surface)] py-3"
+      className="flex w-14 shrink-0 flex-col items-center gap-1 py-2"
     >
       <button
         type="button"
         aria-label="Expand navigation"
         title="Expand navigation"
-        className="mb-3 rounded-[calc(var(--r-radius)*0.6)] px-2 py-1 font-mono text-xs text-[var(--r-accent)] hover:bg-[var(--r-surface-alt)]"
+        className="btn btn--quiet mb-2 px-2"
         onClick={onExpand}
       >
-        »
+        <PanelLeftOpen size={ICON_SIZE} />
       </button>
-      {items.map((item) => (
-        <RuneSurface
-          key={item.id}
-          runeId={`nav_${item.id}`}
-          kind="nav"
-          title={item.label}
-          className="flex h-8 w-8 items-center justify-center rounded-[calc(var(--r-radius)*0.6)] text-[var(--r-accent)] hover:bg-[var(--r-surface-alt)]"
-          onClick={() => selectItem(item, onSelect)}
-        >
-          {ICONS[item.icon] ?? "•"}
-        </RuneSurface>
-      ))}
+      {items.map((item) => {
+        const Icon = navIcon(item.icon);
+        const active = isActiveItem(item, activeView);
+
+        return (
+          <RuneSurface
+            key={item.id}
+            runeId={`nav_${item.id}`}
+            kind="nav"
+            title={item.label}
+            className="block rounded-[var(--r-radius-control)]"
+            onClick={() => selectItem(item, onSelect)}
+          >
+            <button
+              type="button"
+              aria-label={item.label}
+              aria-current={active ? "page" : undefined}
+              className="nav-item w-10 justify-center px-0"
+            >
+              <Icon size={ICON_SIZE} strokeWidth={active ? 2.2 : 1.8} />
+            </button>
+          </RuneSurface>
+        );
+      })}
     </RuneSurface>
   );
 }
@@ -109,6 +132,7 @@ export function SideNav({ activeView, onSelect }: SideNavProps) {
     return (
       <IconRail
         items={navigation.items}
+        activeView={activeView}
         onSelect={onSelect}
         onExpand={() => setExpandedByUser(true)}
       />
@@ -121,38 +145,27 @@ export function SideNav({ activeView, onSelect }: SideNavProps) {
     <RuneSurface
       runeId="shell_sidebar"
       kind="shell"
-      className="flex w-56 shrink-0 flex-col gap-1 border-r border-[var(--r-border)] bg-[var(--r-surface)] p-3"
+      className="flex w-56 shrink-0 flex-col gap-0.5 px-3 py-2"
     >
-      <div className="mb-4 px-2 pt-1">
-        <div className="flex items-center justify-between">
-          <p className="font-mono text-[10px] uppercase tracking-[0.2em] text-[var(--r-accent)]">
-            runes
-          </p>
-          {canCollapse ? (
-            <button
-              type="button"
-              aria-label="Collapse navigation"
-              className="font-mono text-xs text-[var(--r-text-muted)] hover:text-[var(--r-accent)]"
-              onClick={() => setExpandedByUser(false)}
-            >
-              «
-            </button>
-          ) : null}
-        </div>
-        <p className="text-sm font-semibold leading-tight text-[var(--r-text)]">
-          {navigation.brandTitle}
-        </p>
+      <div className="mb-2 flex h-6 items-center justify-between px-2.5">
+        <span className="text-[11px] text-[var(--r-text-muted)]">Navigation</span>
+        {canCollapse ? (
+          <button
+            type="button"
+            aria-label="Collapse navigation"
+            title="Collapse navigation"
+            className="btn btn--quiet btn--sm px-1.5"
+            onClick={() => setExpandedByUser(false)}
+          >
+            <PanelLeftClose size={14} />
+          </button>
+        ) : null}
       </div>
 
-      <nav className="flex flex-col gap-1">
+      <nav className="flex flex-col gap-0.5">
         {navigation.items.map((item) => {
-          const active =
-            (item.targetType === "dashboard" &&
-              activeView.type === "dashboard" &&
-              activeView.navItemId === item.id) ||
-            (item.targetType === "entity" &&
-              activeView.type === "entity" &&
-              activeView.entityId === item.entityId);
+          const Icon = navIcon(item.icon);
+          const active = isActiveItem(item, activeView);
           const badge = badgeCount(item, records);
 
           return (
@@ -160,32 +173,32 @@ export function SideNav({ activeView, onSelect }: SideNavProps) {
               key={item.id}
               runeId={`nav_${item.id}`}
               kind="nav"
-              className={[
-                "flex items-center gap-2 rounded-[calc(var(--r-radius)*0.6)] px-2 py-1.5 text-sm transition-colors",
-                active
-                  ? "bg-[var(--r-surface-alt)] text-[var(--r-text)]"
-                  : "text-[var(--r-text-muted)] hover:bg-[var(--r-surface-alt)] hover:text-[var(--r-text)]",
-              ].join(" ")}
+              className="block rounded-[var(--r-radius-control)]"
               onClick={() => selectItem(item, onSelect)}
             >
-              <span className="w-4 text-center text-[var(--r-accent)]">
-                {ICONS[item.icon] ?? "•"}
-              </span>
-              <span className="flex-1 truncate">{item.label}</span>
-              {badge === null ? null : (
-                <span className="rounded-full bg-[var(--r-accent)] px-1.5 font-mono text-[10px] text-[var(--r-bg)]">
-                  {badge}
-                </span>
-              )}
+              <button
+                type="button"
+                aria-current={active ? "page" : undefined}
+                className="nav-item w-full text-left"
+              >
+                <Icon size={ICON_SIZE} strokeWidth={active ? 2.2 : 1.8} />
+                <span className="flex-1 truncate">{item.label}</span>
+                {badge === null || badge === 0 ? null : (
+                  <span className="num min-w-5 rounded-full bg-[var(--r-text)] px-1.5 text-center text-[11px] leading-5 font-bold text-[var(--r-surface)]">
+                    {badge}
+                  </span>
+                )}
+              </button>
             </RuneSurface>
           );
         })}
       </nav>
 
-      <div className="mt-auto px-2 font-mono text-[10px] leading-relaxed text-[var(--r-text-muted)]">
-        <p>{graph.dashboardBlocks.length} blocks</p>
-        <p>{graph.actions.length} actions</p>
-        <p>v{graph.version}</p>
+      <div className="mt-auto px-2.5 pb-1 text-[11px] leading-relaxed text-[var(--r-text-muted)]">
+        <p className="num">
+          {graph.dashboardBlocks.length} blocks, {graph.actions.length} actions
+        </p>
+        <p className="num">Graph version {graph.version}</p>
       </div>
     </RuneSurface>
   );

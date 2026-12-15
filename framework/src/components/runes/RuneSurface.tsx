@@ -40,12 +40,13 @@ export function RuneSurface({
   }
 
   if (override?.emphasis === "highlight") {
-    surfaceStyle.outline = `1px solid ${override.accent ?? "var(--r-accent)"}`;
-    surfaceStyle.outlineOffset = "1px";
+    const highlightColor = override.accent ?? "var(--r-accent)";
+    surfaceStyle.borderColor = highlightColor;
+    surfaceStyle.boxShadow = `0 0 0 3px color-mix(in srgb, ${highlightColor} 16%, transparent)`;
   }
 
   if (override?.emphasis === "muted") {
-    surfaceStyle.opacity = 0.55;
+    surfaceStyle.opacity = 0.5;
   }
 
   const isPinned = pinnedRuneId === runeId;
@@ -111,8 +112,8 @@ export function RuneSurface({
   const classes = [
     className,
     interactive ? "cursor-pointer" : "",
-    isPinned ? "ring-1 ring-[var(--r-accent)]" : "",
-    inspectMode ? "hover:ring-1 hover:ring-[var(--r-accent)]" : "",
+    isPinned ? "rune-pinned" : "",
+    inspectMode ? "rune-inspectable" : "",
   ]
     .filter(Boolean)
     .join(" ");

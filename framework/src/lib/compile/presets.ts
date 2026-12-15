@@ -183,21 +183,36 @@ const canvasReflow: CompilePreset = {
 const shellRestyle: CompilePreset = {
   id: "shell-restyle",
   label: "2 · Theme + Side Nav + Surface DOM",
-  requiresEntities: [],
   prompt:
-    "Retune the shell: switch the accent to cyan, sharpen the corners, add a Trends entry to the side navigation and highlight the header surface.",
+    "Switch the console to control-room mode: industrial amber accent, compact density, tighter corners, add a Trends entry to the side navigation and highlight the active alarms panel.",
+  requiresEntities: [],
   diff: {
-    summary: "Cyan accent, sharper corners, Trends nav item, highlighted header",
+    summary:
+      "Control-room mode: amber accent, compact density, Trends nav item, highlighted alarms",
     ops: [
-      { op: "update_theme", changes: { accent: "#22d3ee", radius: "sm" } },
+      {
+        op: "update_theme",
+        changes: {
+          accent: "#a64b07",
+          background: "#ebebe8",
+          border: "#d9d8d3",
+          density: "compact",
+          radius: "sm",
+        },
+      },
       {
         op: "update_navigation",
         addItems: [{ id: "trends", label: "Trends", icon: "activity", targetType: "dashboard" }],
       },
       {
         op: "update_surface",
+        targetRuneId: "block_active_alarms",
+        changes: { emphasis: "highlight", accent: "#a64b07" },
+      },
+      {
+        op: "update_surface",
         targetRuneId: "shell_header",
-        changes: { accent: "#22d3ee", emphasis: "highlight" },
+        changes: { label: "Control room" },
       },
     ],
   },

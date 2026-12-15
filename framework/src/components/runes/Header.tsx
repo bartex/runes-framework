@@ -1,5 +1,6 @@
 "use client";
 
+import { ChevronRight, History, RotateCcw, ScanSearch } from "lucide-react";
 import { useState } from "react";
 import type { VersionSummary } from "@/lib/db/session-store";
 import { RuneSurface } from "./RuneSurface";
@@ -7,6 +8,7 @@ import { useRunes } from "./runes-context";
 
 interface HeaderProps {
   history: VersionSummary[];
+  viewLabel: string;
   inspectMode: boolean;
   onToggleInspect: () => void;
   onRollback: (version: number) => void;
@@ -22,8 +24,11 @@ interface PendingRollback {
   removedEntities: string[];
 }
 
+const VISIBLE_VERSIONS = 6;
+
 export function Header({
   history,
+  viewLabel,
   inspectMode,
   onToggleInspect,
   onRollback,
@@ -34,6 +39,8 @@ export function Header({
 }: HeaderProps) {
   const { graph, records } = useRunes();
   const [pending, setPending] = useState<PendingRollback | null>(null);
+  const visibleHistory = history.slice(-VISIBLE_VERSIONS);
+  const brandInitial = graph.navigation.brandTitle.charAt(0).toUpperCase();
 
   const requestRollback = (version: number, targetEntityIds: readonly string[]) => {
     const removed = records.filter((record) => !targetEntityIds.includes(record.entityId));
@@ -52,114 +59,126 @@ export function Header({
     <RuneSurface
       runeId="shell_header"
       kind="shell"
-      className="sticky top-0 z-20 flex flex-wrap items-center gap-3 border-b border-[var(--r-border)] bg-[var(--r-surface)] px-4 py-2"
+      className="flex h-14 shrink-0 items-center gap-4 px-4"
     >
-      <div className="flex items-baseline gap-2">
-        <span className="text-sm font-semibold tracking-tight text-[var(--r-text)]">
-          {graph.name}
-        </span>
-        <span className="font-mono text-[10px] uppercase tracking-widest text-[var(--r-text-muted)]">
-          v{graph.version}
-        </span>
-      </div>
-
-      {draftNotice === null ? null : (
-        <span className="rounded-full border border-[var(--r-success)] px-2 py-0.5 font-mono text-[10px] text-[var(--r-success)]">
-          {draftNotice}
-        </span>
-      )}
-
-      <span
-        className={[
-          "rounded-full border px-2 py-0.5 font-mono text-[10px]",
-          liveInference
-            ? "border-[var(--r-accent)] text-[var(--r-accent)]"
-            : "border-[var(--r-warning)] text-[var(--r-warning)]",
-        ].join(" ")}
-        title={
-          liveInference
-            ? "A model key is configured, so compile calls the model"
-            : "Set FIREWORKS_API_KEY for live inference; the presets still run"
-        }
-      >
-        {liveInference ? "live inference" : "offline demo mode"}
-      </span>
-
-      <div className="ml-auto flex items-center gap-1 overflow-x-auto">
-        {history.map((entry) => {
-          const isCurrent = entry.version === graph.version;
-
-          return (
-            <button
-              key={entry.version}
-              type="button"
-              disabled={busy || isCurrent}
-              title={entry.summary}
-              onClick={() => requestRollback(entry.version, entry.entityIds)}
-              className={[
-                "rounded-full border px-2 py-0.5 font-mono text-[10px] transition-colors",
-                isCurrent
-                  ? "border-[var(--r-accent)] bg-[var(--r-accent)] text-[var(--r-bg)]"
-                  : "border-[var(--r-border)] text-[var(--r-text-muted)] hover:border-[var(--r-accent)] hover:text-[var(--r-accent)]",
-              ].join(" ")}
-            >
-              v{entry.version}
-            </button>
-          );
-        })}
-      </div>
-
-      {pending === null ? null : (
-        <div
-          role="alertdialog"
-          className="flex items-center gap-2 rounded-full border border-[var(--r-warning)] px-2 py-0.5 font-mono text-[10px] text-[var(--r-warning)]"
+      <div className="flex min-w-0 items-center gap-3">
+        <span
+          aria-hidden="true"
+          className="flex h-7 w-7 shrink-0 items-center justify-center rounded-[var(--r-radius-control)] bg-[var(--r-text)] text-sm font-bold text-[var(--r-surface)]"
         >
-          <span>
-            v{pending.version} removes {pending.removedRecords} {pending.removedEntities.join(", ")}{" "}
-            record{pending.removedRecords === 1 ? "" : "s"}
+          {brandInitial}
+        </span>
+        <nav aria-label="Breadcrumb" className="flex min-w-0 items-center gap-1.5 text-sm">
+          <span className="truncate font-bold">{graph.navigation.brandTitle}</span>
+          <ChevronRight size={14} className="shrink-0 text-[var(--r-text-muted)]" />
+          <span className="truncate">{viewLabel}</span>
+        </nav>
+      </div>
+
+      <div className="ml-auto flex min-w-0 items-center gap-2">
+        {draftNotice === null ? null : (
+          <span role="status" className="chip">
+            <span className="dot" style={{ background: "var(--r-success)" }} />
+            {draftNotice}
           </span>
-          <button
-            type="button"
-            className="underline"
-            onClick={() => {
-              const version = pending.version;
-              setPending(null);
-              onRollback(version);
-            }}
-          >
-            roll back
-          </button>
-          <button
-            type="button"
-            className="text-[var(--r-text-muted)]"
-            onClick={() => setPending(null)}
-          >
-            keep
-          </button>
-        </div>
-      )}
+        )}
 
-      <button
-        type="button"
-        onClick={onToggleInspect}
-        className={[
-          "rounded-[calc(var(--r-radius)*0.6)] border px-2.5 py-1 font-mono text-[11px] transition-colors",
-          inspectMode
-            ? "border-[var(--r-accent)] bg-[var(--r-accent)] text-[var(--r-bg)]"
-            : "border-[var(--r-border)] text-[var(--r-text-muted)] hover:border-[var(--r-accent)] hover:text-[var(--r-accent)]",
-        ].join(" ")}
-      >
-        inspect dom
-      </button>
+        <span
+          className="chip"
+          title={
+            liveInference
+              ? "A model key is configured, so compile calls the model"
+              : "Set FIREWORKS_API_KEY for live inference; the demo presets still run"
+          }
+        >
+          <span
+            className="dot"
+            style={{ background: liveInference ? "var(--r-success)" : "var(--r-warning)" }}
+          />
+          {liveInference ? "Live inference" : "Offline demo mode"}
+        </span>
 
-      <button
-        type="button"
-        disabled={busy}
-        onClick={onReset}
-        className="rounded-[calc(var(--r-radius)*0.6)] border border-[var(--r-danger)] px-2.5 py-1 font-mono text-[11px] text-[var(--r-danger)] transition-opacity hover:opacity-80 disabled:opacity-40"
-      >
-        reset demo
-      </button>
+        {pending === null ? (
+          <div
+            role="group"
+            aria-label="Graph versions"
+            className="flex items-center gap-0.5 rounded-full border border-[var(--r-border)] bg-[var(--r-surface)] p-0.5"
+          >
+            <History size={13} className="mx-1.5 text-[var(--r-text-muted)]" aria-hidden="true" />
+            {visibleHistory.map((entry) => {
+              const isCurrent = entry.version === graph.version;
+              const title = isCurrent
+                ? `${entry.summary} (current)`
+                : `Roll back to: ${entry.summary}`;
+
+              return (
+                <button
+                  key={entry.version}
+                  type="button"
+                  disabled={busy || isCurrent}
+                  title={title}
+                  aria-current={isCurrent ? "true" : undefined}
+                  onClick={() => requestRollback(entry.version, entry.entityIds)}
+                  className={[
+                    "num h-6 min-w-8 rounded-full px-2 text-[11px] font-bold transition-colors",
+                    isCurrent
+                      ? "cursor-default bg-[var(--r-text)] text-[var(--r-surface)]"
+                      : "hover:bg-[var(--r-hover)] disabled:cursor-not-allowed",
+                  ].join(" ")}
+                >
+                  v{entry.version}
+                </button>
+              );
+            })}
+          </div>
+        ) : (
+          <div
+            role="alertdialog"
+            aria-label="Confirm rollback"
+            className="flex items-center gap-2 rounded-full border border-[var(--r-border)] bg-[var(--r-warning-soft)] py-0.5 pr-0.5 pl-3 text-xs"
+          >
+            <span className="dot" style={{ background: "var(--r-warning)" }} />
+            <span>
+              Rolling back to v{pending.version} removes {pending.removedRecords}{" "}
+              {pending.removedEntities.join(", ")}{" "}
+              {pending.removedRecords === 1 ? "record" : "records"}
+            </span>
+            <button
+              type="button"
+              className="btn btn--ghost btn--sm rounded-full"
+              onClick={() => setPending(null)}
+            >
+              Keep
+            </button>
+            <button
+              type="button"
+              className="btn btn--primary btn--sm rounded-full"
+              onClick={() => {
+                const version = pending.version;
+                setPending(null);
+                onRollback(version);
+              }}
+            >
+              Roll back
+            </button>
+          </div>
+        )}
+
+        <button
+          type="button"
+          aria-pressed={inspectMode}
+          onClick={onToggleInspect}
+          className={inspectMode ? "btn btn--primary" : "btn btn--ghost"}
+        >
+          <ScanSearch size={14} />
+          Inspect
+        </button>
+
+        <button type="button" disabled={busy} onClick={onReset} className="btn btn--ghost">
+          <RotateCcw size={14} />
+          Reset demo
+        </button>
+      </div>
     </RuneSurface>
   );
 }

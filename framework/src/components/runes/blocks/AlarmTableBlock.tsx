@@ -2,22 +2,24 @@
 
 import { useState } from "react";
 import type { DashboardBlockDef, StoredRecord } from "@/lib/runes/schema";
+import { labelForRecordId } from "@/lib/ui/records";
+import { humanize, SEVERITY_TONE, STATUS_TONE } from "@/lib/ui/theme";
+import { useRunes } from "../runes-context";
+import { BlockHeader } from "./BlockHeader";
 
 type AlarmTableBlockDef = Extract<DashboardBlockDef, { type: "alarm_table" }>;
-import { SEVERITY_COLORS } from "@/lib/ui/theme";
-import { useRunes } from "../runes-context";
 
 interface AlarmTableBlockProps {
   block: AlarmTableBlockDef;
 }
 
-const ROW_ACTIONS_LIMIT = 2;
-const SEVERITY_ORDER = ["critical", "warning", "info"];
-
 interface RowError {
   recordId: string;
   message: string;
 }
+
+const ROW_ACTIONS_LIMIT = 2;
+const SEVERITY_ORDER = ["critical", "warning", "info"];
 
 function severityRank(record: StoredRecord): number {
   const index = SEVERITY_ORDER.indexOf(String(record.data.severity ?? "info"));
@@ -25,16 +27,22 @@ function severityRank(record: StoredRecord): number {
   return index === -1 ? SEVERITY_ORDER.length : index;
 }
 
-function displayOf(records: readonly StoredRecord[], recordId: string): string {
-  const record = records.find((candidate) => candidate.id === recordId);
-  const label = record?.data.name ?? record?.data.title ?? record?.data.label;
+function raisedAt(record: StoredRecord): string {
+  return String(record.data.raised_at ?? "");
+}
 
-  return typeof label === "string" ? label : recordId;
+function formatRaised(value: string): string {
+  if (value === "") {
+    return "";
+  }
+
+  return new Date(value).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" });
 }
 
 export function AlarmTableBlock({ block }: AlarmTableBlockProps) {
   const { graph, records, runAction, evolveFrom } = useRunes();
   const [error, setError] = useState<RowError | null>(null);
+  const [pendingId, setPendingId] = useState<string | null>(null);
   const entityId = block.entityId ?? "";
 
   const alarms = records
@@ -47,95 +55,112 @@ export function AlarmTableBlock({ block }: AlarmTableBlockProps) {
         return bySeverity;
       }
 
-      const firstRaised = String(first.data.raised_at ?? "");
-      const secondRaised = String(second.data.raised_at ?? "");
-
-      return secondRaised.localeCompare(firstRaised);
+      return raisedAt(second).localeCompare(raisedAt(first));
     });
 
+  const openCount = alarms.filter((alarm) => alarm.data.status === "open").length;
   const transitions = graph.actions
     .filter((action) => action.entityId === entityId && action.mutationType === "transition")
     .slice(0, ROW_ACTIONS_LIMIT);
 
-  return (
-    <div className="flex h-full flex-col overflow-hidden">
-      <p className="mb-2 text-sm font-medium text-[var(--r-text)]">{block.title}</p>
+  const runRowAction = async (actionId: string, alarmId: string) => {
+    setPendingId(alarmId);
 
-      <div className="min-h-0 flex-1 overflow-auto">
-        <table className="w-full border-collapse text-left text-xs">
+    try {
+      const outcome = await runAction(actionId, alarmId, {});
+
+      if (outcome.ok) {
+        setError(null);
+        return;
+      }
+
+      setError({ recordId: alarmId, message: outcome.message ?? "Rejected" });
+    } finally {
+      setPendingId(null);
+    }
+  };
+
+  return (
+    <div className="flex h-full flex-col">
+      <BlockHeader title={block.title} caption={`${openCount} open of ${alarms.length}`} />
+
+      <div className="scroll-thin min-h-0 flex-1 overflow-auto">
+        <table className="data-table">
+          <thead>
+            <tr>
+              <th>Severity</th>
+              <th>Alarm</th>
+              <th className="text-right">Value / limit</th>
+              <th>Status</th>
+              <th className="text-right">Actions</th>
+            </tr>
+          </thead>
           <tbody>
             {alarms.map((alarm) => {
               const severity = String(alarm.data.severity ?? "info");
               const status = String(alarm.data.status ?? "open");
               const rowError = error?.recordId === alarm.id ? error.message : null;
+              const assetName = labelForRecordId(records, String(alarm.data.asset_id ?? ""));
 
               return (
-                <tr key={alarm.id} className="border-b border-[var(--r-border)] align-middle">
-                  <td className="w-2 py-1.5 pr-2">
-                    <span
-                      className="inline-block h-6 w-1 rounded-full"
-                      style={{ background: SEVERITY_COLORS[severity] ?? "var(--r-text-muted)" }}
-                    />
-                  </td>
-                  <td className="py-1.5 pr-2">
-                    <span
-                      className="rounded-[calc(var(--r-radius)*0.5)] px-1.5 py-0.5 font-mono text-[10px] uppercase"
-                      style={{
-                        color: SEVERITY_COLORS[severity] ?? "var(--r-text-muted)",
-                        background: "var(--r-surface-alt)",
-                      }}
-                    >
-                      {severity}
+                <tr key={alarm.id}>
+                  <td className="whitespace-nowrap">
+                    <span className="flex items-center gap-2 font-semibold">
+                      <span
+                        className="dot"
+                        style={{ background: SEVERITY_TONE[severity] ?? "var(--r-text-muted)" }}
+                      />
+                      {humanize(severity)}
                     </span>
                   </td>
-                  <td className="max-w-0 truncate py-1.5 pr-2 text-[var(--r-text)]">
-                    {String(alarm.data.title ?? alarm.id)}
-                    <span className="ml-2 font-mono text-[10px] text-[var(--r-text-muted)]">
-                      {displayOf(records, String(alarm.data.asset_id ?? ""))}
-                    </span>
+                  <td className="w-full max-w-0">
+                    <p className="truncate font-bold">{String(alarm.data.title ?? alarm.id)}</p>
+                    <p className="truncate text-xs">
+                      {assetName}, raised {formatRaised(raisedAt(alarm))}
+                    </p>
                     {rowError === null ? null : (
-                      <p className="mt-0.5 font-mono text-[10px] text-[var(--r-danger)]">
+                      <p className="mt-1 flex items-center gap-1.5 text-xs font-semibold">
+                        <span className="dot" style={{ background: "var(--r-danger)" }} />
                         {rowError}
                       </p>
                     )}
                   </td>
-                  <td className="py-1.5 whitespace-nowrap pr-2 font-mono text-[10px] text-[var(--r-text-muted)]">
-                    {String(alarm.data.value ?? "-")} / {String(alarm.data.threshold ?? "-")}
+                  <td className="num whitespace-nowrap text-right">
+                    <span className="font-bold">{String(alarm.data.value ?? "-")}</span>
+                    <span> / {String(alarm.data.threshold ?? "-")}</span>
                   </td>
-                  <td className="py-1.5 pr-2 font-mono text-[10px] text-[var(--r-text-muted)]">
-                    {status}
+                  <td className="whitespace-nowrap">
+                    <span className="tag">
+                      <span
+                        className="dot"
+                        style={{ background: STATUS_TONE[status] ?? "var(--r-text-muted)" }}
+                      />
+                      {humanize(status)}
+                    </span>
                   </td>
-                  <td className="py-1.5">
-                    <div className="flex justify-end gap-1">
+                  <td>
+                    <div className="flex justify-end gap-1.5">
                       {transitions.map((action) => (
                         <button
                           key={action.id}
                           type="button"
                           data-rune-id={`action_${action.id}`}
-                          className="rounded-[calc(var(--r-radius)*0.5)] border border-[var(--r-border)] px-1.5 py-0.5 font-mono text-[10px] text-[var(--r-text-muted)] transition-colors hover:border-[var(--r-accent)] hover:text-[var(--r-accent)]"
-                          onClick={async () => {
-                            const outcome = await runAction(action.id, alarm.id, {});
-                            if (outcome.ok) {
-                              setError(null);
-                              return;
-                            }
-                            setError({
-                              recordId: alarm.id,
-                              message: outcome.message ?? "Rejected",
-                            });
-                          }}
+                          disabled={pendingId === alarm.id}
+                          className="btn btn--ghost btn--sm"
+                          onClick={() => void runRowAction(action.id, alarm.id)}
                         >
                           {action.label}
                         </button>
                       ))}
                       <button
                         type="button"
-                        className="rounded-[calc(var(--r-radius)*0.5)] border border-[var(--r-accent)] px-1.5 py-0.5 font-mono text-[10px] text-[var(--r-accent)]"
+                        className="btn btn--quiet btn--sm"
+                        title="Use this alarm as context in the runes bar"
                         onClick={() =>
                           evolveFrom(alarm.id, entityId, String(alarm.data.title ?? alarm.id))
                         }
                       >
-                        evolve
+                        Evolve
                       </button>
                     </div>
                   </td>

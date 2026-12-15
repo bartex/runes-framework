@@ -50,7 +50,8 @@ describe("compile presets", () => {
 
     expect(graph.version).toBe(4);
     expect(graph.navigation.items.map((item) => item.id)).toContain("work_orders");
-    expect(graph.surfaces.shell_header?.emphasis).toBe("highlight");
+    expect(graph.surfaces.block_active_alarms?.emphasis).toBe("highlight");
+    expect(graph.theme.density).toBe("compact");
   });
 
   it("verifies and applies the MOC preset on top of the work order module", () => {

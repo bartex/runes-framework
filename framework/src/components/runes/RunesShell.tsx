@@ -5,7 +5,7 @@ import type { SessionResponse } from "@/lib/server/runtime-service";
 import type { CompileResult } from "@/lib/compile/types";
 import type { RecordData, Scalar } from "@/lib/runes/schema";
 import { draftsReducer, hasDraftContent, pruneDrafts } from "@/lib/ui/drafts";
-import { themeToCssVars } from "@/lib/ui/theme";
+import { prefersDarkScheme, themeToCssVars } from "@/lib/ui/theme";
 import { DashboardCanvas } from "./DashboardCanvas";
 import { Header } from "./Header";
 import { RunesBar, type CompileRequestView } from "./RunesBar";
@@ -147,7 +147,7 @@ export function RunesShell() {
 
     const root = document.documentElement;
     root.style.setProperty("--r-bg", graph.theme.background);
-    root.style.setProperty("color-scheme", "dark");
+    root.style.setProperty("color-scheme", prefersDarkScheme(graph.theme) ? "dark" : "light");
   }, [graph]);
 
   const flashDraftNotice = useCallback(
@@ -282,8 +282,8 @@ export function RunesShell() {
 
   if (session === null || graph === null || contextValue === null) {
     return (
-      <div className="flex min-h-screen items-center justify-center bg-[#0b0f14] text-sm text-[#9aa8bd]">
-        {banner === null ? "loading runes…" : banner}
+      <div className="flex h-full items-center justify-center text-sm">
+        {banner === null ? "Loading the plant console" : banner}
       </div>
     );
   }
@@ -384,11 +384,15 @@ export function RunesShell() {
     activeView.type === "entity" && activeView.entityId !== undefined
       ? graph.entities.find((entity) => entity.id === activeView.entityId)
       : undefined;
+  const activeNavItem = graph.navigation.items.find((item) => item.id === activeView.navItemId);
+  const viewLabel = entityView?.label ?? activeNavItem?.label ?? "Overview";
+
   return (
     <RunesProvider value={contextValue}>
-      <div className="flex min-h-screen flex-col" style={themeToCssVars(graph.theme)}>
+      <div className="runes-root flex h-full flex-col" style={themeToCssVars(graph.theme)}>
         <Header
           history={session.history}
+          viewLabel={viewLabel}
           inspectMode={inspectMode}
           onToggleInspect={() => setInspectMode((current) => !current)}
           onRollback={handleRollback}
@@ -399,43 +403,52 @@ export function RunesShell() {
         />
 
         {banner === null ? null : (
-          <button
-            type="button"
-            className="bg-[var(--r-danger)] px-4 py-1 text-left font-mono text-xs text-[var(--r-bg)]"
-            onClick={() => setBanner(null)}
+          <div
+            role="alert"
+            className="mx-3 mb-2 flex items-center gap-2 rounded-[var(--r-radius-control)] border border-[var(--r-border)] bg-[var(--r-danger-soft)] px-3 py-2 text-xs font-semibold"
           >
-            {banner} · dismiss
-          </button>
+            <span className="dot" style={{ background: "var(--r-danger)" }} />
+            <span className="flex-1">{banner}</span>
+            <button
+              type="button"
+              className="btn btn--quiet btn--sm"
+              onClick={() => setBanner(null)}
+            >
+              Dismiss
+            </button>
+          </div>
         )}
 
-        <div className={sidebarOnRight ? "flex flex-row-reverse" : "flex"}>
+        <div className={`flex min-h-0 flex-1 ${sidebarOnRight ? "flex-row-reverse" : "flex-row"}`}>
           <SideNav activeView={activeView} onSelect={setActiveView} />
 
-          <main className="min-w-0 flex-1 p-4 pb-32">
-            {entityView === undefined ? (
-              <DashboardCanvas />
-            ) : (
-              <RuneSurface
-                runeId={
-                  activeView.navItemId === undefined
-                    ? "shell_sidebar"
-                    : `nav_${activeView.navItemId}`
-                }
-                kind="view"
-                className="min-h-[60vh] rounded-[var(--r-radius)] border border-[var(--r-border)] bg-[var(--r-surface)] p-4"
-              >
-                <EntityTableBlock
-                  block={{
-                    id: `entity_${entityView.id}`,
-                    type: "entity_table",
-                    title: entityView.label,
-                    entityId: entityView.id,
-                    position: { x: 0, y: 0, w: 12, h: 8 },
-                    config: {},
-                  }}
-                />
-              </RuneSurface>
-            )}
+          <main className={`min-w-0 flex-1 pb-3 ${sidebarOnRight ? "pl-3" : "pr-3"}`}>
+            <div className="page-card scroll-thin h-full overflow-y-auto p-[var(--r-pad)] pb-44">
+              {entityView === undefined ? (
+                <DashboardCanvas />
+              ) : (
+                <RuneSurface
+                  runeId={
+                    activeView.navItemId === undefined
+                      ? "shell_sidebar"
+                      : `nav_${activeView.navItemId}`
+                  }
+                  kind="view"
+                  className="min-h-[60vh]"
+                >
+                  <EntityTableBlock
+                    block={{
+                      id: `entity_${entityView.id}`,
+                      type: "entity_table",
+                      title: entityView.label,
+                      entityId: entityView.id,
+                      position: { x: 0, y: 0, w: 12, h: 8 },
+                      config: {},
+                    }}
+                  />
+                </RuneSurface>
+              )}
+            </div>
           </main>
         </div>
 
@@ -454,10 +467,11 @@ export function RunesShell() {
 
         {inspectMode && hoverRune !== null ? (
           <div
-            className="pointer-events-none fixed z-50 rounded border border-[var(--r-accent)] bg-[var(--r-bg)] px-2 py-0.5 font-mono text-[10px] text-[var(--r-accent)]"
-            style={{ left: hoverRune.x + 12, top: hoverRune.y + 12 }}
+            className="pointer-events-none fixed z-50 rounded-[var(--r-radius-control)] bg-[var(--r-text)] px-2 py-1 text-[11px] text-[var(--r-surface)] shadow-lg"
+            style={{ left: hoverRune.x + 14, top: hoverRune.y + 14 }}
           >
-            {hoverRune.runeId} · click to pin
+            <span className="font-mono font-bold">{hoverRune.runeId}</span>
+            <span> · click to pin</span>
           </div>
         ) : null}
       </div>

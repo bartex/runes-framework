@@ -1,6 +1,7 @@
 "use client";
 
 import type { FieldDef, Scalar } from "@/lib/runes/schema";
+import { humanize } from "@/lib/ui/theme";
 
 export interface FieldOption {
   value: string;
@@ -15,17 +16,6 @@ interface FieldInputProps {
   invalid?: boolean;
 }
 
-const INPUT_CLASS =
-  "w-full rounded-[var(--r-radius)] border bg-[var(--r-bg)] px-2 py-1 text-sm text-[var(--r-text)] outline-none focus:border-[var(--r-accent)]";
-
-function borderClass(invalid: boolean | undefined): string {
-  if (invalid === true) {
-    return "border-[var(--r-danger)] ring-1 ring-[var(--r-danger)]";
-  }
-
-  return "border-[var(--r-border)]";
-}
-
 function toDateTimeLocal(value: Scalar | undefined): string {
   if (typeof value !== "string") {
     return "";
@@ -34,36 +24,23 @@ function toDateTimeLocal(value: Scalar | undefined): string {
   return value.slice(0, 16);
 }
 
-export function FieldInput({ field, value, onChange, options, invalid }: FieldInputProps) {
-  const className = `${INPUT_CLASS} ${borderClass(invalid)}`;
-
-  if (field.type === "boolean") {
-    return (
-      <label className="flex items-center gap-2 text-sm text-[var(--r-text-muted)]">
-        <input
-          type="checkbox"
-          className="h-4 w-4 accent-[var(--r-accent)]"
-          checked={value === true}
-          onChange={(event) => onChange(event.target.checked)}
-        />
-        {field.label}
-      </label>
-    );
-  }
+function FieldControl({ field, value, onChange, options, invalid }: FieldInputProps) {
+  const ariaInvalid = invalid === true ? "true" : undefined;
 
   if (field.type === "enum") {
     const enumValues = field.enumValues ?? [];
 
     return (
       <select
-        className={className}
+        className="input"
+        aria-invalid={ariaInvalid}
         value={typeof value === "string" ? value : ""}
         onChange={(event) => onChange(event.target.value)}
       >
-        <option value="">{field.label}</option>
+        <option value="">Select</option>
         {enumValues.map((option) => (
           <option key={option} value={option}>
-            {option}
+            {humanize(option)}
           </option>
         ))}
       </select>
@@ -73,11 +50,12 @@ export function FieldInput({ field, value, onChange, options, invalid }: FieldIn
   if (field.type === "reference") {
     return (
       <select
-        className={className}
+        className="input"
+        aria-invalid={ariaInvalid}
         value={typeof value === "string" ? value : ""}
         onChange={(event) => onChange(event.target.value)}
       >
-        <option value="">{field.label}</option>
+        <option value="">Select</option>
         {(options ?? []).map((option) => (
           <option key={option.value} value={option.value}>
             {option.label}
@@ -91,8 +69,8 @@ export function FieldInput({ field, value, onChange, options, invalid }: FieldIn
     return (
       <input
         type="number"
-        className={className}
-        placeholder={field.label}
+        className="input num"
+        aria-invalid={ariaInvalid}
         value={typeof value === "number" ? value : ""}
         onChange={(event) => {
           const raw = event.target.value;
@@ -106,14 +84,17 @@ export function FieldInput({ field, value, onChange, options, invalid }: FieldIn
     return (
       <input
         type="datetime-local"
-        className={className}
+        className="input"
+        aria-invalid={ariaInvalid}
         value={toDateTimeLocal(value)}
         onChange={(event) => {
           const raw = event.target.value;
+
           if (raw === "") {
             onChange(null);
             return;
           }
+
           onChange(new Date(raw).toISOString());
         }}
       />
@@ -123,10 +104,38 @@ export function FieldInput({ field, value, onChange, options, invalid }: FieldIn
   return (
     <input
       type="text"
-      className={className}
-      placeholder={field.label}
+      className="input"
+      aria-invalid={ariaInvalid}
       value={typeof value === "string" ? value : ""}
       onChange={(event) => onChange(event.target.value)}
     />
+  );
+}
+
+export function FieldInput(props: FieldInputProps) {
+  const { field, value, onChange } = props;
+
+  if (field.type === "boolean") {
+    return (
+      <label className="flex items-center gap-2 text-xs font-semibold">
+        <input
+          type="checkbox"
+          className="h-4 w-4 accent-[var(--r-accent)]"
+          checked={value === true}
+          onChange={(event) => onChange(event.target.checked)}
+        />
+        {field.label}
+      </label>
+    );
+  }
+
+  return (
+    <label className="field-label">
+      <span>
+        {field.label}
+        {field.required ? <span aria-hidden="true"> *</span> : null}
+      </span>
+      <FieldControl {...props} />
+    </label>
   );
 }

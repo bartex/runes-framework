@@ -12,7 +12,10 @@ import type {
   StoredRecord,
 } from "@/lib/runes/schema";
 import { draftPayload, recordActionDraftKey } from "@/lib/ui/drafts";
+import { recordLabel } from "@/lib/ui/records";
+import { humanize, STATUS_TONE } from "@/lib/ui/theme";
 import { useRunes } from "../runes-context";
+import { BlockHeader } from "./BlockHeader";
 import { FieldInput, type FieldOption } from "./FieldInput";
 
 type EntityTableBlockDef = Extract<DashboardBlockDef, { type: "entity_table" }>;
@@ -28,10 +31,15 @@ interface ModalState {
   record: StoredRecord;
 }
 
-function labelOf(record: StoredRecord): string {
-  const label = record.data.name ?? record.data.title ?? record.data.label;
+const LABEL_FIELD_IDS = ["name", "title", "label"];
 
-  return typeof label === "string" ? label : record.id;
+function formatDateTime(value: string): string {
+  return new Date(value).toLocaleString("en-GB", {
+    day: "2-digit",
+    month: "short",
+    hour: "2-digit",
+    minute: "2-digit",
+  });
 }
 
 export function EntityTableBlock({ block }: EntityTableBlockProps) {
@@ -46,11 +54,7 @@ export function EntityTableBlock({ block }: EntityTableBlockProps) {
   );
 
   if (entity === undefined) {
-    return (
-      <p className="p-3 font-mono text-xs text-[var(--r-text-muted)]">
-        unknown entity {block.entityId}
-      </p>
-    );
+    return <p className="text-xs">This view shows an entity that is not in the graph.</p>;
   }
 
   const columns = (block.config.columns ?? entity.fields.map((field) => field.id)).slice(
@@ -68,61 +72,62 @@ export function EntityTableBlock({ block }: EntityTableBlockProps) {
   const draftOptions = referenceOptions(graph, records, entity);
 
   return (
-    <div className="flex h-full flex-col overflow-hidden">
-      <div className="mb-2 flex items-baseline justify-between">
-        <p className="text-sm font-medium text-[var(--r-text)]">{block.title}</p>
-        <p className="font-mono text-[10px] text-[var(--r-text-muted)]">{rows.length} rows</p>
-      </div>
+    <div className="flex h-full flex-col">
+      <BlockHeader
+        title={block.title}
+        caption={`${rows.length} ${rows.length === 1 ? "record" : "records"}`}
+      />
 
-      <div className="min-h-0 flex-1 overflow-auto">
-        <table className="w-full border-collapse text-left text-xs">
-          <thead>
-            <tr className="border-b border-[var(--r-border)]">
-              {columnFields.map((field) => (
-                <th
-                  key={field.id}
-                  className="py-1 pr-3 font-mono text-[10px] font-normal uppercase tracking-wider text-[var(--r-text-muted)]"
-                >
-                  {field.label}
-                </th>
-              ))}
-              {entityActions.length === 0 ? null : <th className="py-1" />}
-            </tr>
-          </thead>
-          <tbody>
-            {rows.map((record) => (
-              <tr key={record.id} className="border-b border-[var(--r-border)] last:border-b-0">
+      <div className="scroll-thin min-h-0 flex-1 overflow-auto">
+        {rows.length === 0 ? (
+          <div className="flex h-full min-h-20 items-center justify-center rounded-[var(--r-radius-control)] border border-dashed border-[var(--r-border)] text-xs">
+            No {entity.label.toLowerCase()} records yet
+          </div>
+        ) : (
+          <table className="data-table">
+            <thead>
+              <tr>
                 {columnFields.map((field) => (
-                  <td key={field.id} className="max-w-0 truncate py-1.5 pr-3 text-[var(--r-text)]">
-                    <Cell
-                      field={field}
-                      value={record.data[field.id]}
-                      graph={graph}
-                      records={records}
-                    />
-                  </td>
+                  <th key={field.id}>{field.label}</th>
                 ))}
-                {entityActions.length === 0 ? null : (
-                  <td className="py-1.5 text-right">
-                    <div className="flex justify-end gap-1">
-                      {entityActions.map((action) => (
-                        <button
-                          key={action.id}
-                          type="button"
-                          data-rune-id={`action_${action.id}`}
-                          className="rounded-[calc(var(--r-radius)*0.5)] border border-[var(--r-border)] px-1.5 py-0.5 font-mono text-[10px] text-[var(--r-text-muted)] transition-colors hover:border-[var(--r-accent)] hover:text-[var(--r-accent)]"
-                          onClick={() => setModal({ action, record })}
-                        >
-                          {action.label}
-                        </button>
-                      ))}
-                    </div>
-                  </td>
-                )}
+                {entityActions.length === 0 ? null : <th className="text-right">Actions</th>}
               </tr>
-            ))}
-          </tbody>
-        </table>
+            </thead>
+            <tbody>
+              {rows.map((record) => (
+                <tr key={record.id}>
+                  {columnFields.map((field) => (
+                    <td key={field.id} className="max-w-0 truncate">
+                      <Cell
+                        field={field}
+                        value={record.data[field.id]}
+                        graph={graph}
+                        records={records}
+                      />
+                    </td>
+                  ))}
+                  {entityActions.length === 0 ? null : (
+                    <td>
+                      <div className="flex justify-end gap-1.5">
+                        {entityActions.map((action) => (
+                          <button
+                            key={action.id}
+                            type="button"
+                            data-rune-id={`action_${action.id}`}
+                            className="btn btn--ghost btn--sm"
+                            onClick={() => setModal({ action, record })}
+                          >
+                            {action.label}
+                          </button>
+                        ))}
+                      </div>
+                    </td>
+                  )}
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        )}
       </div>
 
       {modal === null ? null : (
@@ -158,34 +163,39 @@ function Cell({
         (record) => record.id === value && record.entityId === relation.toEntity,
       );
 
-      return (
-        <span className="text-[var(--r-text)]">
-          {target === undefined ? value : labelOf(target)}
-        </span>
-      );
+      return <span>{target === undefined ? value : recordLabel(target)}</span>;
     }
   }
 
   if (value === null || value === undefined || value === "") {
-    return <span className="text-[var(--r-text-muted)]">-</span>;
+    return <span aria-label="empty">-</span>;
   }
 
   if (typeof value === "boolean") {
-    return <span className="font-mono">{String(value)}</span>;
+    return <span>{value ? "Yes" : "No"}</span>;
+  }
+
+  if (typeof value === "number") {
+    return <span className="num">{value.toLocaleString("en-GB")}</span>;
   }
 
   if (field.type === "datetime") {
-    return (
-      <span className="font-mono text-[var(--r-text-muted)]">{String(value).slice(0, 16)}</span>
-    );
+    return <span className="num">{formatDateTime(String(value))}</span>;
   }
 
   if (field.type === "enum") {
+    const tone = STATUS_TONE[String(value)];
+
     return (
-      <span className="rounded-[calc(var(--r-radius)*0.5)] bg-[var(--r-surface-alt)] px-1.5 py-0.5 font-mono text-[10px] text-[var(--r-text-muted)]">
-        {String(value)}
+      <span className="tag">
+        {tone === undefined ? null : <span className="dot" style={{ background: tone }} />}
+        {humanize(String(value))}
       </span>
     );
+  }
+
+  if (LABEL_FIELD_IDS.includes(field.id)) {
+    return <span className="font-bold">{String(value)}</span>;
   }
 
   return <span>{String(value)}</span>;
@@ -214,7 +224,7 @@ function referenceOptions(
     const targets = records.filter((record) => record.entityId === relation.toEntity);
     const fieldOptions = targets.map((target) => ({
       value: target.id,
-      label: labelOf(target),
+      label: recordLabel(target),
     }));
 
     options.set(field.id, fieldOptions);
@@ -290,23 +300,23 @@ function ActionModal({ entity, action, record, options, onClose }: ActionModalPr
 
   return (
     <div
-      className="fixed inset-0 z-40 flex items-center justify-center bg-black/60 p-6"
+      className="fixed inset-0 z-40 flex items-center justify-center bg-[color-mix(in_srgb,var(--r-text)_28%,transparent)] p-6"
       onClick={onClose}
     >
       <div
         role="dialog"
         aria-modal="true"
         aria-label={action.label}
-        className="w-full max-w-md rounded-[var(--r-radius)] border border-[var(--r-border)] bg-[var(--r-surface)] p-4 shadow-2xl"
+        className="popover w-full max-w-md p-5"
         onClick={(event) => event.stopPropagation()}
       >
-        <p className="mb-1 text-sm font-medium text-[var(--r-text)]">{action.label}</p>
-        <p className="mb-3 font-mono text-[10px] text-[var(--r-text-muted)]">{labelOf(record)}</p>
+        <h2 className="text-base leading-tight">{action.label}</h2>
+        <p className="mt-1 mb-4 text-xs">{recordLabel(record)}</p>
 
         {fields.length === 0 ? (
-          <p className="text-xs text-[var(--r-text-muted)]">No input needed for this action.</p>
+          <p className="text-xs">No input needed for this action.</p>
         ) : (
-          <div className="flex flex-col gap-2">
+          <div className="flex flex-col gap-3">
             {fields.map((field) => (
               <FieldInput
                 key={field.id}
@@ -321,21 +331,23 @@ function ActionModal({ entity, action, record, options, onClose }: ActionModalPr
         )}
 
         {error === null ? null : (
-          <p className="mt-3 font-mono text-[11px] text-[var(--r-danger)]">{error.message}</p>
+          <p
+            role="alert"
+            className="mt-4 flex items-start gap-2 rounded-[var(--r-radius-control)] bg-[var(--r-danger-soft)] px-3 py-2 text-xs font-semibold"
+          >
+            <span className="dot mt-1" style={{ background: "var(--r-danger)" }} />
+            {error.message}
+          </p>
         )}
 
-        <div className="mt-4 flex justify-end gap-2">
-          <button
-            type="button"
-            className="rounded-[calc(var(--r-radius)*0.5)] border border-[var(--r-border)] px-3 py-1 text-xs text-[var(--r-text-muted)]"
-            onClick={onClose}
-          >
+        <div className="mt-5 flex justify-end gap-2">
+          <button type="button" className="btn btn--ghost" onClick={onClose}>
             Cancel
           </button>
           <button
             type="button"
             disabled={submitting}
-            className="rounded-[calc(var(--r-radius)*0.5)] border border-[var(--r-accent)] bg-[var(--r-accent)] px-3 py-1 text-xs text-[var(--r-bg)] disabled:opacity-40"
+            className="btn btn--primary"
             onClick={() => void submit()}
           >
             {submitting ? "…" : action.label}
