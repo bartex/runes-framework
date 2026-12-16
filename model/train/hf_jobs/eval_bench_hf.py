@@ -102,6 +102,56 @@ def percentile(values: list[float], fraction: float) -> float:
     return ordered[index]
 
 
+def resolve_eval_upload_path(output_subdir: str, label: str) -> str:
+    if output_subdir:
+        return output_subdir.strip("/")
+    return f"bench/{label}"
+
+
+def build_eval_summary(
+    results: list[dict[str, Any]],
+    args: argparse.Namespace,
+    *,
+    adapter_name: str,
+    started_at: str,
+    finished_at: str,
+    gpu_name: str,
+    torch_version: str,
+    transformers_version: str,
+    peft_version: str,
+) -> dict[str, Any]:
+    latencies = [item["latency_ms"] for item in results]
+    speeds = [item["tokens_per_sec"] for item in results if item["tokens_per_sec"] > 0]
+    completion_counts = [item["completion_tokens"] for item in results]
+    return {
+        "label": args.label,
+        "base_model": args.base_model,
+        "adapter": adapter_name,
+        "prompts_repo": args.prompts_repo,
+        "prompts_file": args.prompts_file,
+        "reasoning_strength": args.reasoning_strength,
+        "max_new_tokens": args.max_new_tokens,
+        "started_at": started_at,
+        "finished_at": finished_at,
+        "total_scenarios": len(results),
+        "mean_latency_ms": round(statistics.mean(latencies), 1) if latencies else 0.0,
+        "p50_latency_ms": round(statistics.median(latencies), 1) if latencies else 0.0,
+        "p95_latency_ms": round(percentile(latencies, 0.95), 1),
+        "mean_tokens_per_sec": round(statistics.mean(speeds), 1) if speeds else 0.0,
+        "avg_completion_tokens": round(statistics.mean(completion_counts), 1)
+        if completion_counts
+        else 0.0,
+        "total_prompt_tokens": sum(item["prompt_tokens"] for item in results),
+        "total_completion_tokens": sum(completion_counts),
+        "gpu": gpu_name,
+        "torch_version": torch_version,
+        "transformers_version": transformers_version,
+        "peft_version": peft_version,
+        "output_repo": args.output_repo,
+        "output_subdir": args.output_subdir,
+    }
+
+
 def build_generation_prompt(
     tokenizer: Any, messages: list[dict[str, Any]], reasoning_strength: str
 ) -> str:
@@ -219,36 +269,17 @@ def main() -> int:
                 flush=True,
             )
 
-    latencies = [item["latency_ms"] for item in results]
-    speeds = [item["tokens_per_sec"] for item in results if item["tokens_per_sec"] > 0]
-    completion_counts = [item["completion_tokens"] for item in results]
-    summary = {
-        "label": args.label,
-        "base_model": args.base_model,
-        "adapter": adapter_name,
-        "prompts_repo": args.prompts_repo,
-        "prompts_file": args.prompts_file,
-        "reasoning_strength": args.reasoning_strength,
-        "max_new_tokens": args.max_new_tokens,
-        "started_at": started_at,
-        "finished_at": datetime.now(UTC).isoformat(),
-        "total_scenarios": len(results),
-        "mean_latency_ms": round(statistics.mean(latencies), 1) if latencies else 0.0,
-        "p50_latency_ms": round(statistics.median(latencies), 1) if latencies else 0.0,
-        "p95_latency_ms": round(percentile(latencies, 0.95), 1),
-        "mean_tokens_per_sec": round(statistics.mean(speeds), 1) if speeds else 0.0,
-        "avg_completion_tokens": round(statistics.mean(completion_counts), 1)
-        if completion_counts
-        else 0.0,
-        "total_prompt_tokens": sum(item["prompt_tokens"] for item in results),
-        "total_completion_tokens": sum(completion_counts),
-        "gpu": torch.cuda.get_device_name(0),
-        "torch_version": torch.__version__,
-        "transformers_version": __import__("transformers").__version__,
-        "peft_version": __import__("peft").__version__,
-        "output_repo": args.output_repo,
-        "output_subdir": args.output_subdir,
-    }
+    summary = build_eval_summary(
+        results,
+        args,
+        adapter_name=adapter_name,
+        started_at=started_at,
+        finished_at=datetime.now(UTC).isoformat(),
+        gpu_name=torch.cuda.get_device_name(0),
+        torch_version=torch.__version__,
+        transformers_version=__import__("transformers").__version__,
+        peft_version=__import__("peft").__version__,
+    )
     (out_dir / "summary.json").write_text(
         json.dumps(summary, indent=2), encoding="utf-8"
     )
@@ -257,11 +288,7 @@ def main() -> int:
     if not args.no_push:
         api = HfApi(token=token)
         ensure_private_model_repo(api, args.output_repo)
-        path_in_repo = (
-            args.output_subdir.strip("/")
-            if args.output_subdir
-            else f"bench/{args.label}"
-        )
+        path_in_repo = resolve_eval_upload_path(args.output_subdir, args.label)
         api.upload_folder(
             folder_path=str(out_dir),
             repo_id=args.output_repo,

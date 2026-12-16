@@ -20,7 +20,11 @@ from bench.scenarios import RUNES_BENCH_SCENARIOS
 from bench.verify_bridge import score_runes_diff
 
 REASONING_CHANNEL_RE = re.compile(
-    r"<\|start\|>assistant to=self<\|message\|>.*?<\|eom\|>", re.DOTALL
+    r"(?:<\|start\|>)?\s*(?:assistant\s+)?to=self\s*<\|message\|>.*?<\|eom\|>",
+    re.DOTALL,
+)
+ASSISTANT_HEADER_RE = re.compile(
+    r"^\s*(?:<\|start\|>)?\s*(?:assistant\s+)?to=(?:user|self)\s*<\|message\|>\s*"
 )
 THINK_RE = re.compile(r"<think>.*?</think>", re.DOTALL)
 SPECIAL_TOKEN_RE = re.compile(r"<\|[^>]+\|>")
@@ -46,8 +50,15 @@ def parse_args() -> argparse.Namespace:
 def clean_output(raw_output: str) -> str:
     text = REASONING_CHANNEL_RE.sub("", raw_output)
     text = THINK_RE.sub("", text)
+    text = ASSISTANT_HEADER_RE.sub("", text)
     text = SPECIAL_TOKEN_RE.sub("", text)
     return text.strip()
+
+
+def resolve_results_subdir(results_subdir: str, label: str) -> str:
+    if results_subdir:
+        return results_subdir.strip("/")
+    return f"bench/{label}"
 
 
 def load_raw_outputs(args: argparse.Namespace) -> list[dict[str, Any]]:
@@ -56,11 +67,7 @@ def load_raw_outputs(args: argparse.Namespace) -> list[dict[str, Any]]:
     else:
         from huggingface_hub import hf_hub_download
 
-        subdir = (
-            args.results_subdir.strip("/")
-            if args.results_subdir
-            else f"bench/{args.label}"
-        )
+        subdir = resolve_results_subdir(args.results_subdir, args.label)
         path = Path(
             hf_hub_download(
                 repo_id=args.repo,

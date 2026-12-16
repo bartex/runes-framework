@@ -59,7 +59,11 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--max-steps", type=int, default=0)
     parser.add_argument("--eff-batch-size", type=int, default=16)
     parser.add_argument(
-        "--micro-batch", "--micro-batch-size", dest="micro_batch_size", type=int, default=2
+        "--micro-batch",
+        "--micro-batch-size",
+        dest="micro_batch_size",
+        type=int,
+        default=2,
     )
     parser.add_argument("--max-length", type=int, default=4096)
     parser.add_argument("--warmup-ratio", type=float, default=0.05)
@@ -74,6 +78,11 @@ def parse_args() -> argparse.Namespace:
         parser.error("--eff-batch-size must be divisible by --micro-batch-size")
     if not 0.0 <= args.warmup_ratio < 1.0:
         parser.error("--warmup-ratio must be in [0, 1)")
+    args.target_modules = [
+        name.strip() for name in args.target_modules.split(",") if name.strip()
+    ]
+    if not args.target_modules:
+        parser.error("--target-modules must not be empty")
     return args
 
 
@@ -207,6 +216,62 @@ def ensure_private_model_repo(api: HfApi, repo_id: str) -> None:
         )
 
 
+def format_target_modules(target_modules: list[str] | str) -> str:
+    if isinstance(target_modules, str):
+        names = [name.strip() for name in target_modules.split(",") if name.strip()]
+        return ", ".join(names)
+    return ", ".join(target_modules)
+
+
+def resolve_train_upload_path(output_subdir: str) -> str:
+    return output_subdir.strip("/") if output_subdir else ""
+
+
+def resolve_logging_steps(logging_steps: int, total_steps: int) -> int:
+    if total_steps <= 10:
+        return 1
+    return logging_steps
+
+
+def should_log_step(step: int, total_steps: int, logging_steps: int) -> bool:
+    effective_steps = resolve_logging_steps(logging_steps, total_steps)
+    return step % effective_steps == 0 or step == total_steps
+
+
+def current_lr(scheduler: Any) -> float:
+    return float(scheduler.get_last_lr()[0])
+
+
+def save_adapter(model: Any, tokenizer: Any, out_dir: Path) -> None:
+    model.save_pretrained(out_dir, save_only_model=True, save_embedding_layers=False)
+    tokenizer.save_pretrained(out_dir)
+
+
+def build_train_summary(
+    args: argparse.Namespace, stats: dict[str, Any]
+) -> dict[str, Any]:
+    summary = {
+        "event": "train_finished",
+        "base_model": args.base_model,
+        "dataset_repo": args.dataset_repo,
+        "dataset_file": args.dataset_file,
+        "val_file": args.val_file,
+        "epochs": args.epochs,
+        "max_steps": args.max_steps,
+        "eff_batch_size": args.eff_batch_size,
+        "micro_batch_size": args.micro_batch_size,
+        "learning_rate": args.learning_rate,
+        "lora_rank": args.lora_rank,
+        "lora_alpha": args.lora_alpha,
+        "lora_dropout": args.lora_dropout,
+        "target_modules": args.target_modules,
+        "max_length": args.max_length,
+        "output_repo": args.output_repo,
+    }
+    summary.update(stats)
+    return summary
+
+
 def write_model_card(
     out_dir: Path, args: argparse.Namespace, summary: dict[str, Any]
 ) -> None:
@@ -227,7 +292,7 @@ def write_model_card(
         f"- Base model: `{args.base_model}`",
         f"- Dataset: `{args.dataset_repo}` ({args.dataset_file} + {args.val_file})",
         f"- LoRA: rank {args.lora_rank}, alpha {args.lora_alpha}, dropout {args.lora_dropout}",
-        f"- Target modules: {', '.join(args.target_modules.split(','))}",
+        f"- Target modules: {format_target_modules(args.target_modules)}",
         (
             f"- Training: {args.epochs} epochs, eff batch {args.eff_batch_size}, lr {args.learning_rate} cosine, "
             f"warmup ratio {args.warmup_ratio}, max length {args.max_length}"
@@ -245,9 +310,6 @@ def write_model_card(
 
 def main() -> int:
     args = parse_args()
-    args.target_modules = [
-        name.strip() for name in args.target_modules.split(",") if name.strip()
-    ]
     token = load_token()
     torch.manual_seed(args.seed)
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
@@ -433,18 +495,19 @@ def main() -> int:
                 ],
                 max_norm=1.0,
             )
+            step_lr = current_lr(scheduler)
             optimizer.step()
             scheduler.step()
             optimizer.zero_grad(set_to_none=True)
             global_step += 1
-            if global_step % args.logging_steps == 0 or global_step == total_steps:
+            if should_log_step(global_step, total_steps, args.logging_steps):
                 record = {
                     "event": "step",
                     "step": global_step,
                     "total_steps": total_steps,
                     "epoch": epoch + 1,
                     "train_loss": round(epoch_loss / epoch_steps, 4),
-                    "lr": scheduler.get_last_lr()[0],
+                    "lr": step_lr,
                     "grad_norm": round(float(grad_norm), 4),
                     "elapsed_s": round(time.time() - start_time, 1),
                 }
@@ -466,10 +529,7 @@ def main() -> int:
             if args.max_steps > 0 and global_step >= args.max_steps:
                 stop_training = True
                 break
-        model.save_pretrained(
-            out_dir, save_only_model=True, save_embedding_layers=False
-        )
-        tokenizer.save_pretrained(out_dir)
+        save_adapter(model, tokenizer, out_dir)
         log_record(
             {
                 "event": "epoch_finished",
@@ -480,28 +540,13 @@ def main() -> int:
         )
 
     duration_s = round(time.time() - start_time, 1)
-    summary = {
-        "event": "train_finished",
-        "base_model": args.base_model,
-        "dataset_repo": args.dataset_repo,
-        "dataset_file": args.dataset_file,
-        "val_file": args.val_file,
+    summary_stats = {
         "train_rows": len(train_rows),
         "train_examples": len(train_examples),
         "val_examples": len(val_examples),
-        "epochs": args.epochs,
-        "max_steps": args.max_steps,
         "total_steps": total_steps,
         "steps_per_epoch": steps_per_epoch,
-        "eff_batch_size": args.eff_batch_size,
-        "micro_batch_size": args.micro_batch_size,
-        "learning_rate": args.learning_rate,
         "warmup_steps": warmup_steps,
-        "lora_rank": args.lora_rank,
-        "lora_alpha": args.lora_alpha,
-        "lora_dropout": args.lora_dropout,
-        "target_modules": args.target_modules,
-        "max_length": args.max_length,
         "trainable_params": trainable_params,
         "final_val_loss": round(last_val_loss, 4)
         if last_val_loss is not None
@@ -512,8 +557,8 @@ def main() -> int:
         "transformers_version": __import__("transformers").__version__,
         "peft_version": __import__("peft").__version__,
         "finished_at": datetime.now(UTC).isoformat(),
-        "output_repo": args.output_repo,
     }
+    summary = build_train_summary(args, summary_stats)
     (out_dir / "metrics.json").write_text(
         json.dumps(summary, indent=2), encoding="utf-8"
     )
@@ -523,7 +568,7 @@ def main() -> int:
     if not args.no_push:
         api = HfApi(token=token)
         ensure_private_model_repo(api, args.output_repo)
-        path_in_repo = args.output_subdir.strip("/") if args.output_subdir else ""
+        path_in_repo = resolve_train_upload_path(args.output_subdir)
         api.upload_folder(
             folder_path=str(out_dir),
             repo_id=args.output_repo,
