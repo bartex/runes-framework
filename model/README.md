@@ -1,8 +1,8 @@
-# Runes Model — System-1 `Muse Glimmer 30B` (SFT + RLVR + Fireworks SMI + `runes-bench`)
+# Runes Model: `Muse Glimmer 30B` + Runes LoRA (SFT + RLVR + Fireworks SMI + `runes-bench`)
 
-> **Base Model:** `meta-models/Muse-Glimmer-30B` (`accounts/fireworks/models/muse-glimmer-30b`, **Apache 2.0**, 29B dense, 131K context, ViT-G/14 vision encoder, `reasoning_effort: "low"` System-1 mode)  
-> **Cloud Training & Serving:** Fireworks Serverless LoRA (`SFT` + `RLVR`) → **Deploy to SMI** ($0/h idle GPU)  
-> **Self-Hosting (Zero API Key):** 1-GPU **GGUF Q4_K_M (~17 GB)** + DFlash (~233 tok/s) via vLLM / Ollama / llama.cpp  
+> **Base Model:** `meta-models/Muse-Glimmer-30B` (`accounts/fireworks/models/muse-glimmer-30b`, **Apache 2.0**, 29B dense, 131K context, ViT-G/14 vision encoder, `reasoning_effort: "low"` for direct answers)  
+> **Primary Training & Hosting:** Fireworks Serverless LoRA (**rank 16**, `SFT` + `RLVR`) → **Deploy to SMI** ($0/h idle GPU)  
+> **Private On-Premise Option (Zero API Key):** vLLM (`--enable-lora`) serving the exported `HF_PEFT_ADDON`  
 > **Public Hugging Face Release:** `https://huggingface.co/bartdarebel/runes-1-30b`
 
 ## Structure

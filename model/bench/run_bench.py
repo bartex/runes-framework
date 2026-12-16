@@ -21,7 +21,16 @@ from bench.scenarios import RUNES_BENCH_SCENARIOS, BenchScenario
 from bench.verify_bridge import score_runes_diff
 
 
-def _load_framework_env_key() -> str:
+def _is_fireworks_url(base_url: str) -> bool:
+    from urllib.parse import urlparse
+
+    parsed = urlparse(base_url)
+    host = (parsed.hostname or "").lower().rstrip(".")
+    return parsed.scheme == "https" and (host == "fireworks.ai" or host.endswith(".fireworks.ai"))
+
+
+def _load_framework_env_key(allow_fireworks_key: bool = True) -> str:
+    allowed = ("FIREWORKS_API_KEY", "RUNES_MODEL_API_KEY") if allow_fireworks_key else ("RUNES_MODEL_API_KEY",)
     for env_file in (
         MODEL_ROOT.parent / ".env",
         MODEL_ROOT.parent / "framework" / ".env.local",
@@ -34,7 +43,7 @@ def _load_framework_env_key() -> str:
             if not line or line.startswith("#") or "=" not in line:
                 continue
             k, v = line.split("=", 1)
-            if k.strip() in ("FIREWORKS_API_KEY", "RUNES_MODEL_API_KEY"):
+            if k.strip() in allowed:
                 val = v.strip().strip('"').strip("'")
                 if val:
                     return val
@@ -62,10 +71,7 @@ def _call_model(
             {"role": "user", "content": user_prompt},
         ],
     }
-    lower_model = model.lower()
-    if "qwen3" in lower_model:
-        body["chat_template_kwargs"] = {"enable_thinking": False}
-    elif "glm-5p3" in lower_model or "glm-5.3" in lower_model or "muse-glimmer" in lower_model:
+    if "muse-glimmer" in model.lower():
         body["reasoning_effort"] = "low"
 
     headers = {
@@ -207,20 +213,25 @@ def main() -> int:
     parser.add_argument("--model", default=os.environ.get("RUNES_BASE_MODEL", "accounts/fireworks/models/muse-glimmer-30b"))
     parser.add_argument("--label", default="run")
     parser.add_argument("--base-url", default=os.environ.get("RUNES_MODEL_BASE_URL", "https://api.fireworks.ai/inference/v1"))
-    parser.add_argument(
-        "--api-key",
-        default=os.environ.get("FIREWORKS_API_KEY")
-        or os.environ.get("RUNES_MODEL_API_KEY")
-        or _load_framework_env_key(),
-    )
+    parser.add_argument("--api-key", default="")
     parser.add_argument("--temperature", type=float, default=0.0)
-    parser.add_argument("--max-tokens", type=int, default=1400)
+    parser.add_argument("--max-tokens", type=int, default=2048)
     parser.add_argument("--limit", type=int, default=0, help="Optional max scenarios to run (0 = all)")
     parser.add_argument("--save", action="store_true", help="Save full JSON evidence to bench/results/")
     args = parser.parse_args()
 
-    is_custom_self_hosted = "fireworks.ai" not in args.base_url.lower()
-    if not args.gold_check and not args.api_key and not is_custom_self_hosted:
+    is_fireworks = _is_fireworks_url(args.base_url)
+    if not args.api_key:
+        if is_fireworks:
+            args.api_key = (
+                os.environ.get("FIREWORKS_API_KEY")
+                or os.environ.get("RUNES_MODEL_API_KEY")
+                or _load_framework_env_key(allow_fireworks_key=True)
+            )
+        else:
+            args.api_key = os.environ.get("RUNES_MODEL_API_KEY") or _load_framework_env_key(allow_fireworks_key=False)
+
+    if not args.gold_check and not args.api_key and is_fireworks:
         print("Error: set FIREWORKS_API_KEY (or --api-key), or use a self-hosted --base-url, or pass --gold-check", file=sys.stderr)
         return 2
 

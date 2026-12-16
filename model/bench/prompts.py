@@ -4,53 +4,34 @@ from __future__ import annotations
 
 import json
 import re
+from pathlib import Path
 from typing import Any
 
 DASHBOARD_GRID_COLUMNS = 12
+_SYSTEM_PROMPT_PATH = (
+    Path(__file__).resolve().parents[2]
+    / "framework"
+    / "src"
+    / "lib"
+    / "compile"
+    / "system-prompt.json"
+)
 
-SYSTEM_PROMPT = """You are the Runes Atomic Graph Diff compiler.
-Given a compact snapshot of a live Runes Application Graph (entities, relations, actions/guards, 12-column spatial dashboard canvas, theme tokens, navigation, registered DOM surfaces, and telemetry metrics) plus a user change request, output ONLY a single valid JSON object matching AtomicGraphDiff:
-{
-  "summary": "<concise description <= 280 chars>",
-  "ops": [ ...1 to 50 operations... ]
-}
 
-Allowed ops (strict keys only, no extra properties):
-1. {"op":"add_entity","entity":{"id","label","fields":[{"id","label","type":"string|number|boolean|enum|datetime|reference","required"?:bool,"defaultValue"?:scalar,"enumValues"?:string[]}]}}
-2. {"op":"add_field","entityId","field":{...}} (if entity already has records and required=true, provide a non-empty defaultValue)
-3. {"op":"add_relation","relation":{"id","fromEntity","fromField","toEntity","cardinality":"many_to_one|one_to_one","label"}}
-4. {"op":"add_action","action":{"id","entityId","label","mutationType":"create|update|transition","targetField"?,"targetValue"?,"guards"?:[...]}}
-5. {"op":"add_guard","actionId","guard":Guard}
-   Allowed Guards:
-   - {"type":"require_non_empty","field","errorMessage"}
-   - {"type":"forbid_when","field","equals":scalar,"errorMessage"}
-   - {"type":"numeric_compare","field","operator":"lt|lte|gt|gte|eq|neq","value":number,"errorMessage"}
-6. {"op":"add_dashboard_block","block":{"id","type","title","position":{"x","y","w","h"}, ...}}
-   Block types & strict config:
-   - timeseries: entityId?, metricKey?, config:{unit?,threshold?,color?}
-   - kpi: entityId?, metricKey?, config:{aggregate?:"count|latest|avg|sum",where?:{k:scalar},unit?,color?}
-   - alarm_table: entityId?, config:{severityField?,statusField?}
-   - entity_table: entityId?, config:{columns?:string[],sortBy?}
-   - action_form: entityId?, config:{actionId,fields?:string[]}
-7. {"op":"update_dashboard_block","blockId","changes":{"title"?,"entityId"?,"metricKey"?,"position"?,"config"?}}
-8. {"op":"remove_dashboard_block","blockId"}
-9. {"op":"update_theme","changes":{"background"?,"surface"?,"surfaceAlt"?,"border"?,"text"?,"textMuted"?,"accent"?,"danger"?,"warning"?,"success"?,"radius"?:"none|sm|md|lg","density"?:"compact|comfortable"}}
-   All colors must be #RRGGBB hex and preserve WCAG AA contrast between background/surface and text.
-10. {"op":"update_navigation","brandTitle"?,"sidebarVisible"?,"sidebarPosition"?:"left|right|collapsed","addItems"?:[{"id","label","icon","targetType":"dashboard|entity","entityId"?,"badgeEntityId"?,"badgeStatus"?}],"updateItems"?:[{"id","changes":{...}}],"removeItemIds"?:string[]}
-11. {"op":"update_surface","targetRuneId","changes":{"label"?,"accent"?,"background"?,"hidden"?,"emphasis"?:"normal|highlight|muted"}}
-    targetRuneId MUST be a registered runeId: shell_sidebar, shell_header, nav_<id>, block_<id>, or action_<id>.
+def load_system_prompt() -> str:
+    """Load the canonical system prompt shared byte-for-byte with framework/src/lib/compile/model-router.ts."""
+    data = json.loads(_SYSTEM_PROMPT_PATH.read_text(encoding="utf-8"))
+    prompt = data.get("systemPrompt")
+    if not isinstance(prompt, str) or not prompt.strip():
+        raise ValueError(f"Invalid systemPrompt in {_SYSTEM_PROMPT_PATH}")
+    return prompt
 
-Hard invariants enforced by runes.verify():
-- All IDs match ^[a-z][a-z0-9_]{0,63}$ and must be unique.
-- 12-column canvas: 0 <= x, w >= 1, x + w <= 12, 0 <= y, h >= 1, and ZERO overlapping blocks.
-- Referential integrity: relations, actions, guards, navigation items, dashboard blocks, and update_surface targets must reference existing IDs (or IDs created by earlier ops in the same diff).
-- When live_dom_tree is present it lists the rendered DOM rune nodes with screen geometry, which is the truth about what the user sees now.
-- When the user describes data, metrics, or tables in plain language without naming exact IDs, inspect entities, relations, metrics, metrics_live, and live_dom_tree to pick the exact existing entityId, metricKey, fields, where filters, and targetRuneId.
-- Output ONLY raw JSON. No markdown fences, no commentary."""
+
+SYSTEM_PROMPT: str = load_system_prompt() if _SYSTEM_PROMPT_PATH.exists() else ""
 
 
 def _format_scalar(value: Any) -> str:
-    return json.dumps(value)
+    return json.dumps(value, ensure_ascii=False, separators=(",", ":"))
 
 
 def _format_field(field: dict[str, Any]) -> str:
@@ -88,7 +69,7 @@ def _format_action(action: dict[str, Any]) -> str:
 def _format_config(config: dict[str, Any] | None) -> str:
     if not config:
         return ""
-    parts = [f"{k}={json.dumps(v)}" for k, v in config.items()]
+    parts = [f"{k}={json.dumps(v, ensure_ascii=False, separators=(',', ':'))}" for k, v in config.items()]
     return " {" + " ".join(parts) + "}"
 
 
@@ -128,10 +109,102 @@ def _registered_rune_ids(graph: dict[str, Any]) -> list[str]:
     return ids
 
 
+def _format_surface_value(value: Any) -> str:
+    if isinstance(value, bool):
+        return "true" if value else "false"
+    return str(value)
+
+
+def format_live_metric_line(
+    metric_key: str,
+    latest: float,
+    asset_label: str,
+    asset_count: int,
+    unit: str | None = None,
+    threshold: float | int | None = None,
+    block_ids: list[str] | None = None,
+) -> str:
+    """Format one metrics_live line matching framework/src/lib/runes/live-metrics.ts byte-for-byte."""
+    unit_part = "" if unit is None else f" {unit}"
+    value_part = f"{latest:.1f}{unit_part}"
+    head = f"latest={value_part} on {asset_label}"
+    if threshold is not None:
+        state = "BREACH" if latest > threshold else "ok"
+        head += f" (threshold {threshold} -> {state})"
+    shown = "not on the dashboard" if not block_ids else f"shown in {', '.join(block_ids)}"
+    return f"- {metric_key}: {head}, {asset_count} assets, {shown}"
+
+
+def format_live_metrics(metric_summaries: list[str] | None) -> str:
+    """Format the full metrics_live block matching framework/src/lib/runes/live-metrics.ts."""
+    if not metric_summaries:
+        return "metrics_live: no telemetry"
+    lines = [s if s.startswith("- ") else f"- {s}" for s in metric_summaries]
+    return "\n".join(["metrics_live:", *lines])
+
+
+def synthesize_live_metrics(
+    graph: dict[str, Any],
+    metrics: list[str] | None,
+    *,
+    asset_label: str = "Asset-01",
+    asset_count: int = 3,
+    overrides: dict[str, dict[str, Any]] | None = None,
+) -> list[str]:
+    """Synthesize runtime-exact metrics_live lines from graph bindings + metric keys."""
+    if not metrics:
+        return []
+    override_map = overrides or {}
+    sorted_keys = sorted(set(metrics))
+    lines: list[str] = []
+    for idx, metric_key in enumerate(sorted_keys):
+        block_ids: list[str] = []
+        unit: str | None = None
+        threshold: float | int | None = None
+        for block in graph.get("dashboardBlocks", []):
+            if block.get("type") not in ("timeseries", "kpi"):
+                continue
+            if block.get("metricKey") != metric_key:
+                continue
+            block_ids.append(block["id"])
+            cfg = block.get("config") or {}
+            if unit is None and cfg.get("unit") is not None:
+                unit = str(cfg["unit"])
+            if block.get("type") == "timeseries" and threshold is None and cfg.get("threshold") is not None:
+                threshold = cfg["threshold"]
+
+        ov = override_map.get(metric_key, {})
+        if "unit" in ov:
+            unit = ov["unit"]
+        if "threshold" in ov:
+            threshold = ov["threshold"]
+        if "latest" in ov:
+            latest = float(ov["latest"])
+        elif threshold is not None:
+            latest = float(threshold) * (1.06 if idx == 0 else 0.88)
+        else:
+            latest = 42.0 + idx * 10.5
+
+        lines.append(
+            format_live_metric_line(
+                metric_key=metric_key,
+                latest=latest,
+                asset_label=str(ov.get("asset_label", asset_label)),
+                asset_count=int(ov.get("asset_count", asset_count)),
+                unit=unit,
+                threshold=threshold,
+                block_ids=block_ids,
+            )
+        )
+    return lines
+
+
 def inspect_graph(
     graph: dict[str, Any],
     metrics: list[str] | None = None,
     metric_summaries: list[str] | None = None,
+    *,
+    include_live_metrics: bool = True,
 ) -> str:
     """Compact deterministic graph snapshot matching framework/src/lib/runes/engine.ts."""
     lines: list[str] = []
@@ -189,16 +262,14 @@ def inspect_graph(
     else:
         parts = []
         for rune_id, style in surfaces.items():
-            s_fields = " ".join(f"{k}={v}" for k, v in style.items())
+            s_fields = " ".join(f"{k}={_format_surface_value(v)}" for k, v in style.items())
             parts.append(f"{rune_id}{{{s_fields}}}")
         lines.append("  overrides: " + " ".join(parts))
 
     if metrics:
         lines.append(f"metrics: {', '.join(metrics)}")
-    if metric_summaries:
-        lines.append("metrics_live:")
-        for summary_line in metric_summaries:
-            lines.append(f"- {summary_line}")
+    if include_live_metrics:
+        lines.append(format_live_metrics(metric_summaries))
 
     return "\n".join(lines)
 
@@ -235,7 +306,11 @@ def synthesize_dom_tree(graph: dict[str, Any]) -> str:
     canvas_x = 0 if nav.get("sidebarPosition") == "right" or not sidebar_visible else sidebar_w + 16
     canvas_w = 1440 - (0 if not sidebar_visible else sidebar_w + 32)
     col_w = max(60, canvas_w // DASHBOARD_GRID_COLUMNS)
-    row_h = 56 if graph.get("theme", {}).get("density") == "compact" else 68
+    row_h = 72 if graph.get("theme", {}).get("density") == "compact" else 84
+
+    actions_by_entity: dict[str, list[dict[str, Any]]] = {}
+    for action in graph.get("actions", []):
+        actions_by_entity.setdefault(action["entityId"], []).append(action)
 
     for block in graph.get("dashboardBlocks", []):
         rid = f"block_{block['id']}"
@@ -245,10 +320,22 @@ def synthesize_dom_tree(graph: dict[str, Any]) -> str:
         bw = pos["w"] * col_w - 12
         bh = pos["h"] * row_h - 12
         lbl = surfaces.get(rid, {}).get("label") or block["title"]
+        block_hidden = _is_hidden(rid)
         nodes.append(
             f'- {rid} block [{bx},{by} {bw}x{bh}] "{lbl}"'
-            + (" (hidden)" if _is_hidden(rid) else "")
+            + (" (hidden)" if block_hidden else "")
         )
+        btype = block.get("type")
+        entity_id = block.get("entityId")
+        if btype in ("alarm_table", "entity_table") and entity_id:
+            for a_idx, action in enumerate(actions_by_entity.get(entity_id, [])):
+                arid = f"action_{action['id']}"
+                albl = surfaces.get(arid, {}).get("label") or action["label"]
+                ahidden = block_hidden or _is_hidden(arid)
+                nodes.append(
+                    f'- {arid} action<{rid} [{bx + 12 + a_idx * 96},{by + 64} 88x28] "{albl}"'
+                    + (" (hidden)" if ahidden else "")
+                )
 
     header = f"LIVE DOM TREE ({len(nodes)} nodes, x,y,w,h in px):"
     return "\n".join([header, *nodes])

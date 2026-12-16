@@ -1,4 +1,4 @@
-"""runes-bench: 24 deterministic multi-domain scenarios across 4 domains and 5 tiers.
+"""runes-bench: 28 deterministic multi-domain scenarios across 4 domains and 6 tiers.
 
 Tiers:
 - T1: Spatial 12-col Canvas Placement, Resize & Reflow
@@ -6,6 +6,7 @@ Tiers:
 - T3: Entities, Relations (FK) & Live Canvas Integration
 - T4: Backend Guards & Action Forms
 - T5: Multi-Step Full-Shell + Adversarial / Existing-Record Edge Cases
+- T6: Data Discovery & Wiring (infer metric/entity/surface from snapshot + metrics_live + live_dom_tree)
 """
 
 from __future__ import annotations
@@ -13,6 +14,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Any
 
+from bench.prompts import synthesize_live_metrics
 from bench.verify_bridge import AssertionFn
 
 
@@ -83,8 +85,9 @@ INDUSTRIAL_GRAPH: dict[str, Any] = {
             "fields": [
                 {"id": "name", "label": "Name", "type": "string", "required": True},
                 {"id": "kind", "label": "Kind", "type": "enum", "required": True, "enumValues": ["turbine", "compressor", "heat_exchanger"]},
+                {"id": "area", "label": "Plant area", "type": "string", "required": False},
                 {"id": "status", "label": "Status", "type": "enum", "required": True, "defaultValue": "running", "enumValues": ["running", "degraded", "stopped"]},
-                {"id": "load_pct", "label": "Load %", "type": "number", "defaultValue": 80},
+                {"id": "load_pct", "label": "Load %", "type": "number", "required": False, "defaultValue": 80},
             ],
         },
         {
@@ -94,8 +97,12 @@ INDUSTRIAL_GRAPH: dict[str, Any] = {
                 {"id": "title", "label": "Title", "type": "string", "required": True},
                 {"id": "asset_id", "label": "Asset", "type": "reference", "required": True},
                 {"id": "severity", "label": "Severity", "type": "enum", "required": True, "enumValues": ["info", "warning", "critical"]},
+                {"id": "metric_key", "label": "Metric", "type": "string", "required": True},
+                {"id": "value", "label": "Value", "type": "number", "required": True},
+                {"id": "threshold", "label": "Threshold", "type": "number", "required": True},
                 {"id": "status", "label": "Status", "type": "enum", "required": True, "defaultValue": "open", "enumValues": ["open", "acknowledged", "closed"]},
-                {"id": "note", "label": "Closing note", "type": "string"},
+                {"id": "raised_at", "label": "Raised at", "type": "datetime", "required": True},
+                {"id": "note", "label": "Closing note", "type": "string", "required": False},
             ],
         },
     ],
@@ -104,6 +111,17 @@ INDUSTRIAL_GRAPH: dict[str, Any] = {
     ],
     "actions": [
         {
+            "id": "acknowledge_alarm",
+            "entityId": "alarm",
+            "label": "Acknowledge alarm",
+            "mutationType": "transition",
+            "targetField": "status",
+            "targetValue": "acknowledged",
+            "guards": [
+                {"type": "forbid_when", "field": "status", "equals": "closed", "errorMessage": "A closed alarm cannot be acknowledged"},
+            ],
+        },
+        {
             "id": "close_alarm",
             "entityId": "alarm",
             "label": "Close alarm",
@@ -111,10 +129,21 @@ INDUSTRIAL_GRAPH: dict[str, Any] = {
             "targetField": "status",
             "targetValue": "closed",
             "guards": [
-                {"type": "forbid_when", "field": "status", "equals": "closed", "errorMessage": "Alarm already closed"},
-                {"type": "require_non_empty", "field": "note", "errorMessage": "Closing note required"},
+                {"type": "forbid_when", "field": "status", "equals": "closed", "errorMessage": "This alarm is already closed"},
+                {"type": "require_non_empty", "field": "note", "errorMessage": "Add a closing note before closing the alarm"},
             ],
-        }
+        },
+        {
+            "id": "adjust_load",
+            "entityId": "asset",
+            "label": "Adjust load",
+            "mutationType": "update",
+            "guards": [
+                {"type": "forbid_when", "field": "status", "equals": "stopped", "errorMessage": "A stopped asset cannot take a new load setpoint"},
+                {"type": "numeric_compare", "field": "load_pct", "operator": "gte", "value": 0, "errorMessage": "Load cannot be negative"},
+                {"type": "numeric_compare", "field": "load_pct", "operator": "lte", "value": 100, "errorMessage": "Load cannot exceed 100%"},
+            ],
+        },
     ],
     "dashboardBlocks": [
         {"id": "temperature_trend", "type": "timeseries", "title": "Temperature", "metricKey": "temperature", "position": {"x": 0, "y": 0, "w": 6, "h": 4}, "config": {"unit": "°C", "threshold": 580}},
@@ -138,11 +167,36 @@ INDUSTRIAL_GRAPH: dict[str, Any] = {
     "surfaces": {},
 }
 
-INDUSTRIAL_METRICS = ["temperature", "vibration", "pressure"]
+INDUSTRIAL_METRICS = ["pressure", "temperature", "vibration"]
 INDUSTRIAL_RECORDS = [
-    {"id": "asset-t1", "entityId": "asset", "data": {"name": "Turbine-T1", "kind": "turbine", "status": "degraded", "load_pct": 92}},
-    {"id": "alarm-1", "entityId": "alarm", "data": {"title": "Overtemp T1", "asset_id": "asset-t1", "severity": "critical", "status": "open", "note": ""}},
+    {"id": "asset-t1", "entityId": "asset", "data": {"name": "Turbine-T1", "kind": "turbine", "area": "Power block A", "status": "degraded", "load_pct": 92}},
+    {
+        "id": "alarm-0001",
+        "entityId": "alarm",
+        "data": {
+            "title": "Turbine-T1 exhaust temperature critical",
+            "asset_id": "asset-t1",
+            "severity": "critical",
+            "metric_key": "temperature",
+            "value": 612.4,
+            "threshold": 580,
+            "status": "open",
+            "raised_at": "2026-12-16T11:56:00.000Z",
+        },
+    },
 ]
+
+INDUSTRIAL_LIVE_METRICS = synthesize_live_metrics(
+    INDUSTRIAL_GRAPH,
+    INDUSTRIAL_METRICS,
+    asset_label="Turbine-T1",
+    asset_count=3,
+    overrides={
+        "pressure": {"latest": 41.8, "asset_label": "Turbine-T1", "asset_count": 3},
+        "temperature": {"latest": 612.4, "asset_label": "Turbine-T1", "asset_count": 3},
+        "vibration": {"latest": 6.8, "asset_label": "Turbine-T1", "asset_count": 3},
+    },
+)
 
 GPU_CLUSTER_GRAPH: dict[str, Any] = {
     "id": "gpu_cluster",
@@ -1278,11 +1332,7 @@ RUNES_BENCH_SCENARIOS: list[BenchScenario] = [
         title="Data discovery: infer unplotted metric + critical open alarms KPI without exact IDs",
         graph=INDUSTRIAL_GRAPH,
         metrics=INDUSTRIAL_METRICS,
-        metric_summaries=[
-            "temperature: latest=612°C on Turbine-T1 (threshold 580 -> BREACH)",
-            "vibration: latest=6.8mm/s on Turbine-T1 (threshold 6.5 -> BREACH)",
-            "pressure: latest=42bar on Turbine-T1 (normal, no timeseries chart yet)",
-        ],
+        metric_summaries=INDUSTRIAL_LIVE_METRICS,
         records=INDUSTRIAL_RECORDS,
         request="Plot the telemetry metric that doesn't have a live line chart yet in an 8-col panel at the bottom, and put a 4-col counter next to it showing how many open critical alerts we have right now.",
         gold_diff={
@@ -1305,11 +1355,17 @@ RUNES_BENCH_SCENARIOS: list[BenchScenario] = [
         title="Data discovery: infer power_w metric + highlight cluster alerts surface without exact IDs",
         graph=GPU_CLUSTER_GRAPH,
         metrics=GPU_METRICS,
-        metric_summaries=[
-            "gpu_temp: latest=86C on h100-eu-01 (threshold 82 -> BREACH)",
-            "vram_pct: latest=94% on h100-eu-01",
-            "power_w: latest=690W on h100-eu-01 (no timeseries chart yet)",
-        ],
+        metric_summaries=synthesize_live_metrics(
+            GPU_CLUSTER_GRAPH,
+            GPU_METRICS,
+            asset_label="h100-eu-01",
+            asset_count=4,
+            overrides={
+                "gpu_temp": {"latest": 86.2},
+                "vram_pct": {"latest": 94.0},
+                "power_w": {"latest": 690.5},
+            },
+        ),
         records=GPU_RECORDS,
         request="Add a full-width live chart for power consumption at the bottom of the canvas and highlight whichever panel currently lists cluster problems.",
         gold_diff={
@@ -1332,11 +1388,17 @@ RUNES_BENCH_SCENARIOS: list[BenchScenario] = [
         title="Data discovery: wire existing alert entity to dashboard table and badged sidebar tab",
         graph=FLEET_GRAPH,
         metrics=FLEET_METRICS,
-        metric_summaries=[
-            "battery_pct: latest=42% on FALCON-1",
-            "wind_kt: latest=24kt on FALCON-1",
-            "payload_kg: latest=4.2kg on FALCON-1",
-        ],
+        metric_summaries=synthesize_live_metrics(
+            FLEET_GRAPH,
+            FLEET_METRICS,
+            asset_label="FALCON-1",
+            asset_count=6,
+            overrides={
+                "battery_pct": {"latest": 42.0},
+                "wind_kt": {"latest": 24.3},
+                "payload_kg": {"latest": 4.2},
+            },
+        ),
         records=FLEET_RECORDS,
         request="Operators can't see flight problems on the main screen yet — put a full-width table for them below the drones table and add a sidebar tab with an open counter badge.",
         gold_diff={
@@ -1359,11 +1421,17 @@ RUNES_BENCH_SCENARIOS: list[BenchScenario] = [
         title="Data discovery: chart unplotted request volume beside count of degraded services",
         graph=SAAS_GRAPH,
         metrics=SAAS_METRICS,
-        metric_summaries=[
-            "latency_p99: latest=420ms on checkout-api",
-            "error_rate: latest=3.1% on checkout-api",
-            "rps: latest=1840req/s on checkout-api (not charted yet)",
-        ],
+        metric_summaries=synthesize_live_metrics(
+            SAAS_GRAPH,
+            SAAS_METRICS,
+            asset_label="checkout-api",
+            asset_count=5,
+            overrides={
+                "latency_p99": {"latest": 420.0},
+                "error_rate": {"latest": 3.1},
+                "rps": {"latest": 1840.0},
+            },
+        ),
         records=SAAS_RECORDS,
         request="Show request throughput in an 8-column chart at the bottom row, and put a 4-column KPI right next to it counting how many services are currently degraded.",
         gold_diff={
@@ -1381,3 +1449,25 @@ RUNES_BENCH_SCENARIOS: list[BenchScenario] = [
         max_expected_ops=3,
     ),
 ]
+
+
+_DOMAIN_DEFAULT_ASSET: dict[str, tuple[str, int]] = {
+    "industrial_plant": ("Turbine-T1", 3),
+    "gpu_cluster": ("h100-eu-01", 4),
+    "autonomous_fleet": ("FALCON-1", 6),
+    "saas_ops": ("checkout-api", 5),
+}
+
+# Populate runtime-exact metrics_live for every scenario that did not supply custom overrides.
+for _sc in RUNES_BENCH_SCENARIOS:
+    if not _sc.metric_summaries and _sc.metrics:
+        if _sc.domain == "industrial_plant":
+            _sc.metric_summaries = list(INDUSTRIAL_LIVE_METRICS)
+        else:
+            _asset, _count = _DOMAIN_DEFAULT_ASSET.get(_sc.domain, ("Asset-01", 3))
+            _sc.metric_summaries = synthesize_live_metrics(
+                _sc.graph,
+                _sc.metrics,
+                asset_label=_asset,
+                asset_count=_count,
+            )

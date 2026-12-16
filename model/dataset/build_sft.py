@@ -1,11 +1,11 @@
-"""Synthetic multi-domain SFT & RLVR dataset builder for System-1 Qwen3-4B.
+"""Synthetic multi-domain SFT & RLVR dataset builder for Muse Glimmer 30B (LoRA rank 16).
 
 Verified 100% through framework/scripts/verify-cli.ts.
 Strictly disjoint from runes-bench domains/IDs (uses 6 separate training domains:
 energy_grid, biotech_lab, cold_chain, fin_payments, robotics_cell, maritime_port)
 and covers BOTH Light and Dark themes, Light<->Dark theme switching (WCAG AA),
 spatial 12-col canvas swap/reflow, DOM surface mutations, side nav mutations,
-safe required backfills, numeric/forbid/require guards, and full-stack modules.
+safe required backfills, numeric/forbid/require guards, Data Discovery (T6), and full-stack modules.
 """
 
 from __future__ import annotations
@@ -22,7 +22,7 @@ MODEL_ROOT = Path(__file__).resolve().parents[1]
 if str(MODEL_ROOT) not in sys.path:
     sys.path.insert(0, str(MODEL_ROOT))
 
-from bench.prompts import SYSTEM_PROMPT, format_user_prompt
+from bench.prompts import SYSTEM_PROMPT, format_user_prompt, synthesize_live_metrics
 from bench.verify_bridge import verify_and_apply_batch
 
 LIGHT_THEME = {
@@ -496,11 +496,17 @@ def generate_examples(seed: int = 42) -> list[dict[str, Any]]:
                 })
 
             # 11. T6 (Data Discovery & Wiring): natural language without naming exact metricKey/entityId
-            m_summaries = [
-                f"{m0}: latest={thresholds[m0] + 10}{units[m0]} on {asset_label}-01 (threshold {thresholds[m0]} -> BREACH)",
-                f"{m1}: latest={thresholds[m1]}{units[m1]} on {asset_label}-01",
-                f"{m2}: latest={thresholds[m2] // 2 if isinstance(thresholds[m2], int) else thresholds[m2]}{units[m2]} on {asset_label}-01 (no timeseries chart yet)",
-            ]
+            m_summaries = synthesize_live_metrics(
+                graph,
+                dom["metrics"],
+                asset_label=f"{asset_label}-01",
+                asset_count=3,
+                overrides={
+                    m0: {"latest": float(thresholds[m0]) + 10.0},
+                    m1: {"latest": float(thresholds[m1]) * 0.92},
+                    m2: {"latest": float(thresholds[m2]) * 0.5, "unit": units[m2]},
+                },
+            )
             diff_discover = {
                 "summary": f"Wire unplotted {m2} chart and degraded {asset_label} counter side-by-side at y=8",
                 "ops": [
@@ -541,11 +547,18 @@ def generate_examples(seed: int = 42) -> list[dict[str, Any]]:
                 "diff": diff_discover_highlight,
             })
 
+            # Backfill runtime-exact metrics_live for every example in this (domain, theme) group
+            for ex_item in reversed(examples):
+                if ex_item["graph"] is not graph:
+                    break
+                if "metric_summaries" not in ex_item:
+                    ex_item["metric_summaries"] = m_summaries
+
     return examples
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="Build verified SFT JSONL dataset for System-1 Qwen3-4B")
+    parser = argparse.ArgumentParser(description="Build verified SFT JSONL dataset for Muse Glimmer 30B (LoRA rank 16)")
     parser.add_argument("--out-dir", default=str(MODEL_ROOT / "dataset" / "out"))
     args = parser.parse_args()
 
@@ -562,17 +575,20 @@ def main() -> int:
     verified_rows: list[dict[str, Any]] = []
     failed = 0
 
-    for ex, res in zip(raw_examples, batch_results):
+    for idx, (ex, res) in enumerate(zip(raw_examples, batch_results)):
         if not res.ok:
             failed += 1
             print(f"[SKIP FAIL] {ex['domain']}/{ex['tier']}: {res.error} {res.verification}", file=sys.stderr)
             continue
 
+        # Omit live_dom_tree on ~10% of non-surface rows so model matches runtime when domSnapshot is absent
+        include_dom = True if ex["tier"] in ("T2", "T6") else (idx % 10 != 0)
         user_prompt = format_user_prompt(
             ex["graph"],
             ex["request"],
             metrics=ex["metrics"],
             active_context=ex.get("active_context"),
+            include_dom_tree=include_dom,
             metric_summaries=ex.get("metric_summaries"),
         )
         verified_rows.append(
@@ -580,7 +596,7 @@ def main() -> int:
                 "messages": [
                     {"role": "system", "content": SYSTEM_PROMPT},
                     {"role": "user", "content": user_prompt},
-                    {"role": "assistant", "content": json.dumps(ex["diff"], separators=(",", ":"))},
+                    {"role": "assistant", "content": json.dumps(ex["diff"], ensure_ascii=False, separators=(",", ":"))},
                 ],
                 "meta": {"domain": ex["domain"], "tier": ex["tier"]},
             }

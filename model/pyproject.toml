@@ -1,7 +1,7 @@
 [project]
 name = "runes-model"
 version = "0.1.0"
-description = "Runes SLM (Qwen3-8B SFT + RLVR/GRPO) training, runes-bench evaluation, and self-hosting toolkit"
+description = "Runes model (Muse Glimmer 30B + Runes LoRA) SFT and RLVR training, runes-bench evaluation, and self-hosting toolkit"
 requires-python = ">=3.11"
 dependencies = [
     "openai>=1.60.0",
