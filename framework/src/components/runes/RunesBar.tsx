@@ -214,12 +214,13 @@ export function RunesBar({
             {compileResult === null ? null : (
               <div className="grid gap-5 md:grid-cols-3">
                 <section>
-                  <StepHeading step={1} title="Inspect and compile" />
+                  <StepHeading step={1} title="Inspect DOM + Canvas" />
                   <div className="grid grid-cols-2 gap-3">
                     <Metric
                       label="Snapshot size"
                       value={`${compileResult.snapshot.estimatedTokens} tokens`}
                     />
+                    <Metric label="DOM nodes" value={String(compileResult.dom?.nodeCount ?? 0)} />
                     <Metric label="Graph version" value={`v${compileResult.version}`} />
                     {compileResult.metrics === null ? null : (
                       <>
@@ -246,10 +247,11 @@ export function RunesBar({
                   </p>
                   <details className="mt-3">
                     <summary className="cursor-pointer text-xs font-semibold">
-                      Show the graph snapshot
+                      Show the graph snapshot and live DOM tree
                     </summary>
                     <pre className="scroll-thin mt-2 max-h-36 overflow-auto rounded-[var(--r-radius-control)] border border-[var(--r-border)] bg-[var(--r-surface-alt)] p-2 font-mono text-[10px] leading-relaxed">
                       {compileResult.snapshot.text}
+                      {compileResult.dom === null ? "" : `\n\n${compileResult.dom.text}`}
                     </pre>
                   </details>
                 </section>

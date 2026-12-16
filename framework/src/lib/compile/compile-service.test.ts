@@ -181,7 +181,7 @@ describe("compile with a model key", () => {
     const result = unwrap(await compileDiff(database, SESSION, request({ prompt: "Cyan accent" })));
 
     expect(result.mode).toBe("live");
-    expect(result.modelId).toBe("accounts/fireworks/models/qwen3-8b");
+    expect(result.modelId).toBe("accounts/fireworks/models/qwen3-4b");
     expect(result.metrics?.promptTokens).toBe(420);
     expect(result.metrics?.completionTokens).toBe(60);
     expect(result.metrics?.tokensPerSec).toBeGreaterThan(0);
@@ -191,6 +191,80 @@ describe("compile with a model key", () => {
     const [url, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit];
     expect(url).toBe("https://api.fireworks.ai/inference/v1/chat/completions");
     expect(init.headers).toMatchObject({ authorization: "Bearer test-key" });
+
+    const sent = JSON.parse(String(init.body)) as Record<string, unknown>;
+    expect(sent.chat_template_kwargs).toEqual({ enable_thinking: false });
+  });
+
+  it("sends the live DOM tree in the user message and reports it back", async () => {
+    process.env.FIREWORKS_API_KEY = "test-key";
+    const fetchMock = vi.fn(async () =>
+      Response.json({
+        choices: [
+          {
+            message: {
+              content:
+                '{"summary":"x","ops":[{"op":"update_theme","changes":{"accent":"#2552d0"}}]}',
+            },
+          },
+        ],
+        usage: { prompt_tokens: 100, completion_tokens: 20 },
+      }),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+
+    const domSnapshot = [
+      {
+        runeId: "shell_header",
+        kind: "shell",
+        parentRuneId: null,
+        label: "Runes Plant Ops",
+        rect: { x: 0, y: 0, w: 1440, h: 56 },
+        visible: true,
+      },
+      {
+        runeId: "block_temperature_trend",
+        kind: "block",
+        parentRuneId: null,
+        label: "Temperature",
+        rect: { x: 16, y: 72, w: 704, h: 336 },
+        visible: true,
+      },
+    ];
+
+    const result = unwrap(await compileDiff(database, SESSION, request({ domSnapshot })));
+
+    expect(result.dom?.nodeCount).toBe(2);
+    expect(result.dom?.text).toContain("LIVE DOM TREE (2 nodes");
+    expect(result.dom?.text).toContain("block_temperature_trend block [16,72 704x336]");
+
+    const [, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit];
+    const sent = JSON.parse(String(init.body)) as { messages: { content: string }[] };
+    expect(sent.messages[1].content).toContain("LIVE DOM TREE (2 nodes");
+  });
+
+  it("caps an oversized DOM snapshot and omits it when absent", async () => {
+    process.env.FIREWORKS_API_KEY = "test-key";
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () =>
+        Response.json({ choices: [{ message: { content: '{"summary":"x","ops":[]}' } }] }),
+      ),
+    );
+
+    const many = Array.from({ length: 120 }, (_, index) => ({
+      runeId: `block_${index}`,
+      kind: "block",
+      parentRuneId: null,
+      label: "",
+      rect: { x: 0, y: 0, w: 10, h: 10 },
+      visible: true,
+    }));
+    const capped = unwrap(await compileDiff(database, SESSION, request({ domSnapshot: many })));
+    const absent = unwrap(await compileDiff(database, SESSION, request()));
+
+    expect(capped.dom?.nodeCount).toBe(80);
+    expect(absent.dom).toBeNull();
   });
 
   it("reports model output that is not JSON", async () => {

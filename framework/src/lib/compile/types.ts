@@ -11,6 +11,10 @@ export interface CompileResult {
     text: string;
     estimatedTokens: number;
   };
+  dom: {
+    nodeCount: number;
+    text: string;
+  } | null;
   version: number;
   diff: unknown;
   verification: VerifyResult;

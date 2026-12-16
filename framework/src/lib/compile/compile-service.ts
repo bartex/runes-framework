@@ -14,6 +14,7 @@ import {
   resolveModelRouterConfig,
   type ModelFailureKind,
 } from "./model-router";
+import { formatDomSummary, MAX_DOM_NODES, type DomNodeSummary } from "@/lib/ui/dom-inspector";
 import { findCompilePreset, missingPresetEntities, type CompilePreset } from "./presets";
 import { liveCompileLimiter, type RateLimiter } from "./rate-limit";
 import type { CompileResult, ModelSlot } from "./types";
@@ -38,6 +39,7 @@ export interface CompileRequest {
   targetRuneId?: string;
   selectedRecordId?: string;
   expectedVersion?: number;
+  domSnapshot?: DomNodeSummary[];
 }
 
 export interface CompileOptions {
@@ -51,6 +53,19 @@ const FAILURE_STATUS: Record<ModelFailureKind, number> = {
   network: HTTP_BAD_GATEWAY,
   upstream_status: HTTP_BAD_GATEWAY,
 };
+
+function readDomSnapshot(domSnapshot: readonly DomNodeSummary[] | undefined): {
+  nodeCount: number;
+  text: string;
+} | null {
+  if (domSnapshot === undefined || domSnapshot.length === 0) {
+    return null;
+  }
+
+  const nodes = domSnapshot.slice(0, MAX_DOM_NODES);
+
+  return { nodeCount: nodes.length, text: formatDomSummary(nodes) };
+}
 
 function resolveEntityIdForRecord(
   records: readonly { id: string; entityId: string }[],
@@ -111,6 +126,7 @@ export async function compileDiff(
   const metrics = listMetricKeys(database, sessionId);
   const snapshot = inspect(graph, metrics);
   const estimatedTokens = estimateTokens(snapshot);
+  const dom = readDomSnapshot(request.domSnapshot);
   const entityIds = graph.entities.map((entity) => entity.id);
 
   let preset: CompilePreset | undefined;
@@ -147,6 +163,7 @@ export async function compileDiff(
       modelId: null,
       metrics: null,
       snapshot: { text: snapshot, estimatedTokens },
+      dom,
       version: current.version,
       diff: preset.diff,
       verification: verify(graph, preset.diff, records, metrics),
@@ -179,6 +196,7 @@ export async function compileDiff(
         activeView: "dashboard",
       },
       request.prompt,
+      dom?.text,
     );
     const modelId = config.models[request.modelSlot];
 
@@ -226,6 +244,7 @@ export async function compileDiff(
         tokensPerSec: Math.round(completion.tokensPerSec * 10) / 10,
       },
       snapshot: { text: snapshot, estimatedTokens },
+      dom,
       version: current.version,
       diff: extracted.json,
       verification: verify(graph, extracted.json, records, metrics),

@@ -5,6 +5,7 @@ import type { SessionResponse } from "@/lib/server/runtime-service";
 import type { CompileResult } from "@/lib/compile/types";
 import type { RecordData, Scalar } from "@/lib/runes/schema";
 import { draftsReducer, hasDraftContent, pruneDrafts } from "@/lib/ui/drafts";
+import { inspectDomTree } from "@/lib/ui/dom-inspector";
 import { prefersDarkScheme, themeToCssVars } from "@/lib/ui/theme";
 import { DashboardCanvas } from "./DashboardCanvas";
 import { Header } from "./Header";
@@ -92,6 +93,7 @@ export function RunesShell() {
   const [banner, setBanner] = useState<string | null>(null);
   const [draftNotice, setDraftNotice] = useState<string | null>(null);
   const noticeTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const appRef = useRef<HTMLDivElement>(null);
 
   const reload = useCallback(async () => {
     const call = await callApi("/api/session", undefined, "GET");
@@ -311,6 +313,7 @@ export function RunesShell() {
     setCompileError(null);
 
     let result: CompileResult | null = null;
+    const domSnapshot = appRef.current === null ? [] : inspectDomTree(appRef.current);
 
     try {
       const call = await callApi("/api/compile", {
@@ -321,6 +324,7 @@ export function RunesShell() {
         targetRuneId: pinnedRuneId ?? undefined,
         selectedRecordId: pinnedRecord?.recordId ?? undefined,
         expectedVersion: graph.version,
+        domSnapshot,
       });
 
       if (!call.ok) {
@@ -406,7 +410,11 @@ export function RunesShell() {
 
   return (
     <RunesProvider value={contextValue}>
-      <div className="runes-root flex h-full flex-col" style={themeToCssVars(graph.theme)}>
+      <div
+        ref={appRef}
+        className="runes-root flex h-full flex-col"
+        style={themeToCssVars(graph.theme)}
+      >
         <Header
           history={session.history}
           viewLabel={viewLabel}

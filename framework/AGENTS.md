@@ -35,4 +35,6 @@ Upgrade reminders emitted by this project's installed Next.js CLI during `next d
 - `src/lib/ui/records.ts`: `recordLabel`, `labelForRecordId` for showing a record by name.
 - `src/lib/ui/icons.ts`: `navIcon` maps a graph icon name to a lucide icon.
 - `src/lib/ui/drafts.ts`: draft reducer and helpers for form state preservation.
+- `src/lib/ui/dom-inspector.ts`: `inspectDomTree(root)` scans `[data-rune-id]` nodes and
+  `formatDomSummary(nodes)` renders the compact `LIVE DOM TREE` prompt section.
 - `src/components/runes/blocks/BlockHeader.tsx`: title, caption and aside of every block.

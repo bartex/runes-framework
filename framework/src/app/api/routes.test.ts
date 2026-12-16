@@ -118,6 +118,52 @@ describe("hero flow over HTTP", () => {
     expect(withNull.status).toBe(400);
   });
 
+  it("accepts a bounded DOM snapshot and rejects an oversized one", async () => {
+    const node = {
+      runeId: "shell_header",
+      kind: "shell",
+      parentRuneId: null,
+      label: "Runes Plant Ops",
+      rect: { x: 0, y: 0, w: 1440, h: 56 },
+      visible: true,
+    };
+    const ok = await compileRoute(
+      jsonRequest(
+        "/api/compile",
+        {
+          prompt: "Add work orders",
+          presetId: "work-orders-module",
+          domSnapshot: [node],
+        },
+        sessionHeaders(TEST_SESSION),
+      ),
+    );
+    const okBody = await ok.json();
+
+    expect(ok.status).toBe(200);
+    expect(okBody.dom).toEqual({
+      nodeCount: 1,
+      text: expect.stringContaining("LIVE DOM TREE (1 nodes"),
+    });
+
+    const oversized = await compileRoute(
+      jsonRequest(
+        "/api/compile",
+        {
+          prompt: "Add work orders",
+          presetId: "work-orders-module",
+          domSnapshot: Array.from({ length: 81 }, (_, index) => ({
+            ...node,
+            runeId: `block_${index}`,
+          })),
+        },
+        sessionHeaders(TEST_SESSION),
+      ),
+    );
+
+    expect(oversized.status).toBe(400);
+  });
+
   it("applies the diff, opens a work order and blocks closing it without a root cause", async () => {
     const applyResponse = await applyRoute(
       jsonRequest(
