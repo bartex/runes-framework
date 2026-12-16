@@ -33,6 +33,9 @@ def _call_model(
 
     client = OpenAI(base_url=base_url, api_key=api_key)
     t0 = time.perf_counter()
+    kwargs: dict[str, Any] = {}
+    if "qwen3" in model.lower():
+        kwargs["extra_body"] = {"chat_template_kwargs": {"enable_thinking": False}}
     resp = client.chat.completions.create(
         model=model,
         temperature=temperature,
@@ -41,6 +44,7 @@ def _call_model(
             {"role": "system", "content": SYSTEM_PROMPT},
             {"role": "user", "content": user_prompt},
         ],
+        **kwargs,
     )
     elapsed_ms = (time.perf_counter() - t0) * 1000.0
     content = resp.choices[0].message.content or ""
@@ -152,7 +156,7 @@ def summarize(rows: list[dict[str, Any]], label: str, model: str) -> dict[str, A
 def main() -> int:
     parser = argparse.ArgumentParser(description="Run runes-bench against a model or verify gold diffs")
     parser.add_argument("--gold-check", action="store_true", help="Verify all scenario gold_diffs against TS verify-cli.ts")
-    parser.add_argument("--model", default=os.environ.get("RUNES_BASE_MODEL", "accounts/fireworks/models/qwen3-8b"))
+    parser.add_argument("--model", default=os.environ.get("RUNES_BASE_MODEL", "accounts/fireworks/models/qwen3-4b"))
     parser.add_argument("--label", default="run")
     parser.add_argument("--base-url", default=os.environ.get("RUNES_MODEL_BASE_URL", "https://api.fireworks.ai/inference/v1"))
     parser.add_argument("--api-key", default=os.environ.get("FIREWORKS_API_KEY", os.environ.get("RUNES_MODEL_API_KEY", "")))

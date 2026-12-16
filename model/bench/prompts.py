@@ -44,6 +44,7 @@ Hard invariants enforced by runes.verify():
 - All IDs match ^[a-z][a-z0-9_]{0,63}$ and must be unique.
 - 12-column canvas: 0 <= x, w >= 1, x + w <= 12, 0 <= y, h >= 1, and ZERO overlapping blocks.
 - Referential integrity: relations, actions, guards, navigation items, dashboard blocks, and update_surface targets must reference existing IDs (or IDs created by earlier ops in the same diff).
+- When live_dom_tree is present it lists the rendered DOM rune nodes with screen geometry, which is the truth about what the user sees now.
 - Output ONLY raw JSON. No markdown fences, no commentary."""
 
 
@@ -193,18 +194,79 @@ def inspect_graph(graph: dict[str, Any], metrics: list[str] | None = None) -> st
     return "\n".join(lines)
 
 
+def synthesize_dom_tree(graph: dict[str, Any]) -> str:
+    """Synthesize a compact LIVE DOM TREE string matching framework/src/lib/ui/dom-inspector.ts."""
+    nav = graph.get("navigation", {})
+    surfaces = graph.get("surfaces") or {}
+    nodes: list[str] = []
+
+    def _is_hidden(rune_id: str) -> bool:
+        return bool(surfaces.get(rune_id, {}).get("hidden"))
+
+    header_label = surfaces.get("shell_header", {}).get("label") or nav.get("brandTitle", "Runes")
+    nodes.append(f'- shell_header shell [0,0 1440x56] "{header_label}"' + (" (hidden)" if _is_hidden("shell_header") else ""))
+
+    sidebar_visible = nav.get("sidebarVisible", True) and not _is_hidden("shell_sidebar")
+    sidebar_w = 56 if nav.get("sidebarPosition") == "collapsed" else 224
+    sidebar_x = 1440 - sidebar_w if nav.get("sidebarPosition") == "right" else 0
+    nodes.append(
+        f'- shell_sidebar shell [{sidebar_x},56 {sidebar_w}x844] "{nav.get("brandTitle", "")}"'
+        + ("" if sidebar_visible else " (hidden)")
+    )
+
+    for idx, item in enumerate(nav.get("items", [])):
+        rid = f"nav_{item['id']}"
+        lbl = surfaces.get(rid, {}).get("label") or item["label"]
+        hidden = (not sidebar_visible) or _is_hidden(rid)
+        nodes.append(
+            f'- {rid} nav<shell_sidebar [{sidebar_x + 8},{72 + idx * 38} {max(40, sidebar_w - 16)}x34] "{lbl}"'
+            + (" (hidden)" if hidden else "")
+        )
+
+    canvas_x = 0 if nav.get("sidebarPosition") == "right" or not sidebar_visible else sidebar_w + 16
+    canvas_w = 1440 - (0 if not sidebar_visible else sidebar_w + 32)
+    col_w = max(60, canvas_w // DASHBOARD_GRID_COLUMNS)
+    row_h = 56 if graph.get("theme", {}).get("density") == "compact" else 68
+
+    for block in graph.get("dashboardBlocks", []):
+        rid = f"block_{block['id']}"
+        pos = block["position"]
+        bx = canvas_x + pos["x"] * col_w
+        by = 76 + pos["y"] * row_h
+        bw = pos["w"] * col_w - 12
+        bh = pos["h"] * row_h - 12
+        lbl = surfaces.get(rid, {}).get("label") or block["title"]
+        nodes.append(
+            f'- {rid} block [{bx},{by} {bw}x{bh}] "{lbl}"'
+            + (" (hidden)" if _is_hidden(rid) else "")
+        )
+
+    header = f"LIVE DOM TREE ({len(nodes)} nodes, x,y,w,h in px):"
+    return "\n".join([header, *nodes])
+
+
 def format_user_prompt(
     graph: dict[str, Any],
     request: str,
     metrics: list[str] | None = None,
     active_context: dict[str, Any] | None = None,
+    include_dom_tree: bool = True,
 ) -> str:
-    snapshot = inspect_graph(graph, metrics)
-    parts = ["CURRENT GRAPH:", snapshot]
-    if active_context:
-        parts.extend(["", "ACTIVE UI CONTEXT:", json.dumps(active_context, ensure_ascii=False)])
-    parts.extend(["", "USER REQUEST:", request, "", "Return ONLY the AtomicGraphDiff JSON object."])
-    return "\n".join(parts)
+    """Build JSON user message matching framework/src/lib/compile/model-router.ts buildUserMessage."""
+    ctx = active_context or {}
+    payload: dict[str, Any] = {
+        "graph": inspect_graph(graph, metrics),
+        "active_context": {
+            "selected_rune_id": ctx.get("selected_rune_id"),
+            "selected_record_id": ctx.get("selected_record_id"),
+            "selected_entity_id": ctx.get("selected_entity_id", ctx.get("selected_entity")),
+            "active_view": ctx.get("active_view", "dashboard"),
+        },
+        "request": request,
+    }
+    if include_dom_tree:
+        payload["live_dom_tree"] = synthesize_dom_tree(graph)
+    return json.dumps(payload, indent=2, ensure_ascii=False)
 
 
 _FENCE_RE = re.compile(r"```(?:json)?\s*(\{.*?\})\s*```", re.DOTALL)

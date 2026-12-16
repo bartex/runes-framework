@@ -1,12 +1,9 @@
-"""Fireworks Serverless LoRA SFT training launcher for Qwen3-8B (accounts/fireworks/models/qwen3-8b).
+"""Fireworks Serverless LoRA SFT training launcher for System-1 Qwen3-4B (accounts/fireworks/models/qwen3-4b).
 
 Usage:
   export FIREWORKS_API_KEY=...
   export FIREWORKS_ACCOUNT_ID=...
-  python3 train/fireworks_sft.py --dataset dataset/out/sft_train.jsonl --job-id runes-qwen3-8b-sft-v1
-
-Requires `firectl` or Fireworks Python training SDK. This script prints the exact verified
-configuration and submits via Fireworks Training API / firectl cleanly.
+  python3 train/fireworks_sft.py --dataset dataset/out/sft_train.jsonl --output-model-id runes-1-4b-sft
 """
 
 from __future__ import annotations
@@ -18,15 +15,15 @@ import subprocess
 import sys
 from pathlib import Path
 
-BASE_MODEL = "accounts/fireworks/models/qwen3-8b"
-TRAINING_SHAPE = "accounts/fireworks/trainingShapes/qwen3-8b-128k"
+BASE_MODEL = "accounts/fireworks/models/qwen3-4b"
+TRAINING_SHAPE = "accounts/fireworks/trainingShapes/qwen3-4b-128k"
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="Submit Fireworks Serverless LoRA SFT job for Runes Qwen3-8B")
+    parser = argparse.ArgumentParser(description="Submit Fireworks Serverless LoRA SFT job for Runes System-1 Qwen3-4B")
     parser.add_argument("--dataset", required=True, help="Path to verified sft_train.jsonl")
     parser.add_argument("--dataset-id", default="runes-sft-v1")
-    parser.add_argument("--output-model-id", default="runes-1-8b-sft")
+    parser.add_argument("--output-model-id", default="runes-1-4b-sft")
     parser.add_argument("--epochs", type=int, default=3)
     parser.add_argument("--learning-rate", type=float, default=2e-4)
     parser.add_argument("--lora-rank", type=int, default=16)

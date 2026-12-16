@@ -31,3 +31,4 @@ __pycache__/
 .pytest_cache/
 model/.cache/
 model/weights/
+model/dataset/out/

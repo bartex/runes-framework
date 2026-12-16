@@ -32,7 +32,24 @@ class BenchScenario:
     max_expected_ops: int | None = None
 
 
-def _base_theme() -> dict[str, Any]:
+def _light_theme() -> dict[str, Any]:
+    return {
+        "background": "#f2f2f3",
+        "surface": "#ffffff",
+        "surfaceAlt": "#f7f7f8",
+        "border": "#e3e3e7",
+        "text": "#0b0b0d",
+        "textMuted": "#5d5d66",
+        "accent": "#2552d0",
+        "danger": "#c0262d",
+        "warning": "#9a5800",
+        "success": "#18794a",
+        "radius": "md",
+        "density": "comfortable",
+    }
+
+
+def _dark_theme() -> dict[str, Any]:
     return {
         "background": "#0b0f14",
         "surface": "#121821",
@@ -99,16 +116,16 @@ INDUSTRIAL_GRAPH: dict[str, Any] = {
         }
     ],
     "dashboardBlocks": [
-        {"id": "temperature_trend", "type": "timeseries", "title": "Temperature", "metricKey": "temperature", "position": {"x": 0, "y": 0, "w": 6, "h": 4}, "config": {"unit": "C"}},
-        {"id": "vibration_trend", "type": "timeseries", "title": "Vibration", "metricKey": "vibration", "position": {"x": 6, "y": 0, "w": 6, "h": 4}, "config": {"unit": "mm/s"}},
+        {"id": "temperature_trend", "type": "timeseries", "title": "Temperature", "metricKey": "temperature", "position": {"x": 0, "y": 0, "w": 6, "h": 4}, "config": {"unit": "°C", "threshold": 580}},
+        {"id": "vibration_trend", "type": "timeseries", "title": "Vibration", "metricKey": "vibration", "position": {"x": 6, "y": 0, "w": 6, "h": 4}, "config": {"unit": "mm/s", "threshold": 6.5}},
         {"id": "open_alarms_kpi", "type": "kpi", "title": "Open alarms", "entityId": "alarm", "position": {"x": 0, "y": 4, "w": 3, "h": 2}, "config": {"aggregate": "count", "where": {"status": "open"}}},
         {"id": "pressure_kpi", "type": "kpi", "title": "Pressure", "metricKey": "pressure", "position": {"x": 3, "y": 4, "w": 3, "h": 2}, "config": {"aggregate": "latest", "unit": "bar"}},
         {"id": "active_alarms", "type": "alarm_table", "title": "Active alarms", "entityId": "alarm", "position": {"x": 6, "y": 4, "w": 6, "h": 5}, "config": {}},
         {"id": "asset_fleet", "type": "entity_table", "title": "Assets", "entityId": "asset", "position": {"x": 0, "y": 6, "w": 6, "h": 3}, "config": {}},
     ],
-    "theme": _base_theme(),
+    "theme": _light_theme(),
     "navigation": {
-        "brandTitle": "Runes Plant Ops",
+        "brandTitle": "Plant Ops",
         "sidebarVisible": True,
         "sidebarPosition": "left",
         "items": [
@@ -172,7 +189,7 @@ GPU_CLUSTER_GRAPH: dict[str, Any] = {
         {"id": "power_kpi", "type": "kpi", "title": "Power Draw", "metricKey": "power_w", "position": {"x": 8, "y": 2, "w": 4, "h": 2}, "config": {"aggregate": "latest", "unit": "W"}},
         {"id": "cluster_alerts", "type": "alarm_table", "title": "Cluster Alerts", "entityId": "alert", "position": {"x": 0, "y": 4, "w": 12, "h": 4}, "config": {}},
     ],
-    "theme": _base_theme(),
+    "theme": _dark_theme(),
     "navigation": {
         "brandTitle": "Runes GPU Ops",
         "sidebarVisible": True,
@@ -235,7 +252,7 @@ FLEET_GRAPH: dict[str, Any] = {
         {"id": "wind_chart", "type": "timeseries", "title": "Wind Speed", "metricKey": "wind_kt", "position": {"x": 6, "y": 0, "w": 6, "h": 4}, "config": {"unit": "kt"}},
         {"id": "fleet_table", "type": "entity_table", "title": "Drones", "entityId": "drone", "position": {"x": 0, "y": 4, "w": 12, "h": 4}, "config": {}},
     ],
-    "theme": _base_theme(),
+    "theme": _dark_theme(),
     "navigation": {
         "brandTitle": "Runes Fleet",
         "sidebarVisible": True,
@@ -298,7 +315,7 @@ SAAS_GRAPH: dict[str, Any] = {
         {"id": "error_rate_chart", "type": "timeseries", "title": "Error Rate", "metricKey": "error_rate", "position": {"x": 6, "y": 0, "w": 6, "h": 4}, "config": {"unit": "%"}},
         {"id": "open_incidents", "type": "alarm_table", "title": "Incidents", "entityId": "incident", "position": {"x": 0, "y": 4, "w": 12, "h": 4}, "config": {}},
     ],
-    "theme": _base_theme(),
+    "theme": _light_theme(),
     "navigation": {
         "brandTitle": "Runes SaaS Ops",
         "sidebarVisible": True,
