@@ -4,8 +4,11 @@ import {
   buildChatRequestBody,
   buildSystemPrompt,
   buildUserMessage,
+  buildRequestHeaders,
   extractDiffJson,
+  isFireworksEndpoint,
   isQwen3Model,
+  prefersLowReasoning,
   resolveModelRouterConfig,
   stripThinking,
 } from "./model-router";
@@ -16,8 +19,10 @@ describe("model router config", () => {
 
     expect(config.baseUrl).toBe("https://api.fireworks.ai/inference/v1");
     expect(config.apiKey).toBeNull();
-    expect(config.models.slm).toBe("accounts/fireworks/models/qwen3-4b");
-    expect(config.models.base).toBe("accounts/fireworks/models/qwen3-4b");
+    expect(config.models.slm).toBe("accounts/fireworks/models/muse-glimmer-30b");
+    expect(config.models.base).toBe("accounts/fireworks/models/muse-glimmer-30b");
+    expect(config.hostingMode).toBe("offline-preset");
+    expect(config.liveAvailable).toBe(false);
     expect(config.models.frontier).toBe("accounts/fireworks/models/deepseek-v3p1");
   });
 
@@ -36,6 +41,38 @@ describe("model router config", () => {
 
   it("treats an empty key as missing", () => {
     expect(resolveModelRouterConfig({ FIREWORKS_API_KEY: "" }).apiKey).toBeNull();
+    expect(resolveModelRouterConfig({ FIREWORKS_API_KEY: "   " }).apiKey).toBeNull();
+  });
+
+  it("runs Fireworks mode when a key is set on the default endpoint", () => {
+    const config = resolveModelRouterConfig({ FIREWORKS_API_KEY: "fw" });
+
+    expect(config.hostingMode).toBe("fireworks");
+    expect(config.liveAvailable).toBe(true);
+  });
+
+  it("runs self-hosted mode on a custom endpoint without any key", () => {
+    const config = resolveModelRouterConfig({ RUNES_MODEL_BASE_URL: "http://localhost:8000/v1" });
+
+    expect(config.apiKey).toBeNull();
+    expect(config.hostingMode).toBe("self-hosted");
+    expect(config.liveAvailable).toBe(true);
+  });
+
+  it("recognises Fireworks hosts and nothing else", () => {
+    expect(isFireworksEndpoint("https://api.fireworks.ai/inference/v1")).toBe(true);
+    expect(isFireworksEndpoint("https://inference.fireworks.ai/v1")).toBe(true);
+    expect(isFireworksEndpoint("http://localhost:11434/v1")).toBe(false);
+    expect(isFireworksEndpoint("https://fireworks.ai.attacker.example/v1")).toBe(false);
+    expect(isFireworksEndpoint("not a url")).toBe(false);
+  });
+
+  it("sends the Authorization header only when a key exists", () => {
+    expect(buildRequestHeaders(null)).toEqual({ "content-type": "application/json" });
+    expect(buildRequestHeaders("k")).toEqual({
+      "content-type": "application/json",
+      authorization: "Bearer k",
+    });
   });
 });
 
@@ -83,19 +120,32 @@ describe("prompts", () => {
   });
 });
 
-describe("qwen3 system-1 mode", () => {
-  it("detects qwen3 models only", () => {
+describe("fast System-1 model modes", () => {
+  it("detects qwen3 and muse glimmer models only", () => {
     expect(isQwen3Model("accounts/fireworks/models/qwen3-4b")).toBe(true);
     expect(isQwen3Model("accounts/fireworks/models/deepseek-v3p1")).toBe(false);
+    expect(prefersLowReasoning("accounts/fireworks/models/muse-glimmer-30b")).toBe(true);
+    expect(prefersLowReasoning("accounts/fireworks/models/qwen3-4b")).toBe(false);
+  });
+
+  it("sends low reasoning effort for muse glimmer and nothing extra for frontier", () => {
+    const muse = buildChatRequestBody("accounts/fireworks/models/muse-glimmer-30b", "sys", "user");
+    const frontier = buildChatRequestBody("accounts/fireworks/models/deepseek-v3p1", "sys", "user");
+
+    expect(muse.reasoning_effort).toBe("low");
+    expect(muse.chat_template_kwargs).toBeUndefined();
+    expect(frontier.reasoning_effort).toBeUndefined();
+    expect(frontier.chat_template_kwargs).toBeUndefined();
   });
 
   it("turns thinking off for qwen3 models and leaves others alone", () => {
-    const qwen = buildChatRequestBody("accounts/fireworks/models/qwen3-4b", "sys", "user");
-    const frontier = buildChatRequestBody("accounts/fireworks/models/deepseek-v3p1", "sys", "user");
+    const qwen = buildChatRequestBody("Qwen/Qwen3-4B", "sys", "user");
+    const muse = buildChatRequestBody("accounts/fireworks/models/muse-glimmer-30b", "sys", "user");
 
     expect(qwen.chat_template_kwargs).toEqual({ enable_thinking: false });
-    expect(frontier.chat_template_kwargs).toBeUndefined();
-    expect(qwen.model).toBe("accounts/fireworks/models/qwen3-4b");
+    expect(qwen.reasoning_effort).toBeUndefined();
+    expect(muse.chat_template_kwargs).toBeUndefined();
+    expect(qwen.model).toBe("Qwen/Qwen3-4B");
   });
 
   it("strips thinking blocks before parsing", () => {

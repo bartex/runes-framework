@@ -425,7 +425,7 @@ export function RunesShell() {
           }}
           onRollback={handleRollback}
           onReset={handleReset}
-          liveInference={session.runtime.liveInference}
+          hostingMode={session.runtime.hostingMode}
           draftNotice={draftNotice}
           busy={busy}
         />

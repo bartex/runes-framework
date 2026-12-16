@@ -76,7 +76,15 @@ function readMetrics(rawMetrics: unknown): string[] | undefined | null {
   return metrics.length === rawMetrics.length ? metrics : null;
 }
 
+export function isBatchInput(input: unknown): input is unknown[] {
+  return Array.isArray(input);
+}
+
 export function runCli(input: CliInput): CliResult {
+  if (typeof input !== "object" || input === null) {
+    return failure("invalid_input", "input must be an object with graph and diff");
+  }
+
   const parsedGraph = AppGraphSchema.safeParse(input.graph);
 
   if (!parsedGraph.success) {
@@ -117,4 +125,8 @@ export function runCli(input: CliInput): CliResult {
     verification: applied.verification,
     applied: { version: applied.graph.version, graph: applied.graph },
   };
+}
+
+export function runCliBatch(items: readonly unknown[]): CliResult[] {
+  return items.map((item) => runCli(item as CliInput));
 }

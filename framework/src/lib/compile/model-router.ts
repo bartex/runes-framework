@@ -3,13 +3,18 @@ import type { CompileContext } from "./types";
 const REQUEST_TIMEOUT_MS = 25_000;
 const MAX_RAW_EXCERPT = 200;
 const DEFAULT_BASE_URL = "https://api.fireworks.ai/inference/v1";
-const DEFAULT_SLM_MODEL = "accounts/fireworks/models/qwen3-4b";
-const DEFAULT_BASE_MODEL = "accounts/fireworks/models/qwen3-4b";
+const DEFAULT_SLM_MODEL = "accounts/fireworks/models/muse-glimmer-30b";
+const DEFAULT_BASE_MODEL = "accounts/fireworks/models/muse-glimmer-30b";
 const DEFAULT_FRONTIER_MODEL = "accounts/fireworks/models/deepseek-v3p1";
+const FIREWORKS_HOST_SUFFIX = "fireworks.ai";
+
+export type HostingMode = "fireworks" | "self-hosted" | "offline-preset";
 
 export interface ModelRouterConfig {
   baseUrl: string;
   apiKey: string | null;
+  hostingMode: HostingMode;
+  liveAvailable: boolean;
   models: {
     slm: string;
     base: string;
@@ -17,18 +22,56 @@ export interface ModelRouterConfig {
   };
 }
 
+function blankToNull(value: string | undefined): string | null {
+  if (value === undefined) {
+    return null;
+  }
+
+  const trimmed = value.trim();
+
+  return trimmed === "" ? null : trimmed;
+}
+
+export function isFireworksEndpoint(baseUrl: string): boolean {
+  let host: string;
+
+  try {
+    host = new URL(baseUrl).hostname.toLowerCase();
+  } catch {
+    return false;
+  }
+
+  return host === FIREWORKS_HOST_SUFFIX || host.endsWith(`.${FIREWORKS_HOST_SUFFIX}`);
+}
+
+function resolveHostingMode(baseUrl: string, apiKey: string | null): HostingMode {
+  if (!isFireworksEndpoint(baseUrl)) {
+    return "self-hosted";
+  }
+
+  if (apiKey === null) {
+    return "offline-preset";
+  }
+
+  return "fireworks";
+}
+
 export function resolveModelRouterConfig(
   env: Record<string, string | undefined>,
 ): ModelRouterConfig {
-  const apiKey = env.FIREWORKS_API_KEY ?? env.RUNES_MODEL_API_KEY ?? null;
+  const apiKey = blankToNull(env.FIREWORKS_API_KEY) ?? blankToNull(env.RUNES_MODEL_API_KEY);
+  const baseUrl = blankToNull(env.RUNES_MODEL_BASE_URL) ?? DEFAULT_BASE_URL;
+  const hostingMode = resolveHostingMode(baseUrl, apiKey);
 
   return {
-    baseUrl: env.RUNES_MODEL_BASE_URL ?? DEFAULT_BASE_URL,
-    apiKey: apiKey === "" ? null : apiKey,
+    baseUrl,
+    apiKey,
+    hostingMode,
+    liveAvailable: hostingMode !== "offline-preset",
     models: {
-      slm: env.RUNES_SLM_MODEL ?? DEFAULT_SLM_MODEL,
-      base: env.RUNES_BASE_MODEL ?? DEFAULT_BASE_MODEL,
-      frontier: env.RUNES_FRONTIER_MODEL ?? DEFAULT_FRONTIER_MODEL,
+      slm: blankToNull(env.RUNES_SLM_MODEL) ?? DEFAULT_SLM_MODEL,
+      base: blankToNull(env.RUNES_BASE_MODEL) ?? DEFAULT_BASE_MODEL,
+      frontier: blankToNull(env.RUNES_FRONTIER_MODEL) ?? DEFAULT_FRONTIER_MODEL,
     },
   };
 }
@@ -42,6 +85,7 @@ export function buildSystemPrompt(): string {
     "Surface targets must be registered rune ids: shell_sidebar, shell_header, nav_<id>, block_<id>, action_<id>.",
     "Theme text and textMuted must keep readable contrast on background and surface.",
     "When live_dom_tree is present it lists the rendered DOM rune nodes with screen geometry, which is the truth about what the user sees now.",
+    "metrics_live lists every telemetry metric with its latest value, asset, threshold state and the blocks that show it; when the request does not name a metric, pick the one that fits from this list.",
     "Return ONLY a clean JSON object with summary and ops. No markdown fences, no commentary.",
   ].join(" ");
 }
@@ -219,9 +263,16 @@ function classifyFetchError(error: unknown, clientSignal: AbortSignal | undefine
 }
 
 const QWEN3_MARKER = "qwen3";
+const LOW_REASONING_MARKERS = ["muse-glimmer"];
 
 export function isQwen3Model(modelId: string): boolean {
   return modelId.toLowerCase().includes(QWEN3_MARKER);
+}
+
+export function prefersLowReasoning(modelId: string): boolean {
+  const lowered = modelId.toLowerCase();
+
+  return LOW_REASONING_MARKERS.some((marker) => lowered.includes(marker));
 }
 
 export function buildChatRequestBody(
@@ -243,7 +294,21 @@ export function buildChatRequestBody(
     body.chat_template_kwargs = { enable_thinking: false };
   }
 
+  if (prefersLowReasoning(modelId)) {
+    body.reasoning_effort = "low";
+  }
+
   return body;
+}
+
+export function buildRequestHeaders(apiKey: string | null): Record<string, string> {
+  const headers: Record<string, string> = { "content-type": "application/json" };
+
+  if (apiKey !== null) {
+    headers.authorization = `Bearer ${apiKey}`;
+  }
+
+  return headers;
 }
 
 export async function callChatCompletion(
@@ -259,10 +324,7 @@ export async function callChatCompletion(
   try {
     response = await fetch(`${config.baseUrl}/chat/completions`, {
       method: "POST",
-      headers: {
-        "content-type": "application/json",
-        authorization: `Bearer ${config.apiKey ?? ""}`,
-      },
+      headers: buildRequestHeaders(config.apiKey),
       body: JSON.stringify(buildChatRequestBody(modelId, systemPrompt, userMessage)),
       signal: combineSignals(signal),
     });

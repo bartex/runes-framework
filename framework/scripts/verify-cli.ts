@@ -1,4 +1,4 @@
-import { runCli, type CliInput } from "@/lib/cli/verify";
+import { isBatchInput, runCli, runCliBatch, type CliInput } from "@/lib/cli/verify";
 
 const EXIT_OK = 0;
 const EXIT_VERIFY_FAILED = 1;
@@ -17,10 +17,10 @@ async function readStdin(): Promise<string> {
 async function main(): Promise<number> {
   const text = await readStdin();
 
-  let input: CliInput;
+  let parsed: unknown;
 
   try {
-    input = JSON.parse(text) as CliInput;
+    parsed = JSON.parse(text);
   } catch {
     process.stdout.write(
       JSON.stringify({
@@ -32,10 +32,20 @@ async function main(): Promise<number> {
     return EXIT_BAD_INPUT;
   }
 
-  const result = runCli(input);
-  process.stdout.write(JSON.stringify(result));
+  let results;
 
-  return result.ok ? EXIT_OK : EXIT_VERIFY_FAILED;
+  if (isBatchInput(parsed)) {
+    results = runCliBatch(parsed);
+  } else {
+    results = [runCli(parsed as CliInput)];
+  }
+
+  const allOk = results.every((result) => result.ok);
+  const output = isBatchInput(parsed) ? results : results[0];
+
+  process.stdout.write(JSON.stringify(output));
+
+  return allOk ? EXIT_OK : EXIT_VERIFY_FAILED;
 }
 
 main()

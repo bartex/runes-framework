@@ -5,7 +5,12 @@ import { compileDiff, type CompileRequest } from "./compile-service";
 import { RateLimiter } from "./rate-limit";
 
 const SESSION = "77777777-7777-4777-8777-777777777777";
-const ENV_KEYS = ["FIREWORKS_API_KEY", "RUNES_MODEL_API_KEY", "RUNES_MODEL_BASE_URL"] as const;
+const ENV_KEYS = [
+  "FIREWORKS_API_KEY",
+  "RUNES_MODEL_API_KEY",
+  "RUNES_MODEL_BASE_URL",
+  "RUNES_SLM_MODEL",
+] as const;
 
 let database: RunesDatabase;
 let savedEnv: Record<string, string | undefined>;
@@ -68,6 +73,18 @@ describe("compile without a model key", () => {
     expect(result.snapshot.estimatedTokens).toBeGreaterThan(100);
   });
 
+  it("adds live telemetry with breach state to the snapshot", async () => {
+    const result = unwrap(
+      await compileDiff(database, SESSION, request({ presetId: "canvas-reflow" })),
+    );
+
+    expect(result.snapshot.text).toContain("metrics_live:");
+    expect(result.snapshot.text).toMatch(
+      /- temperature: latest=6\d\d\.\d °C on Turbine-T1 \(threshold 580 -> BREACH\)/,
+    );
+    expect(result.snapshot.text).toContain("shown in pressure_kpi");
+  });
+
   it("refuses free text when no key is configured", async () => {
     const result = await compileDiff(database, SESSION, request());
 
@@ -102,6 +119,34 @@ describe("compile without a model key", () => {
 
     expect(errorCode(result)).toBe("version_conflict");
     expect(result.ok ? null : result.error.details).toEqual({ currentVersion: 1 });
+  });
+});
+
+describe("compile against a self-hosted model", () => {
+  it("runs live without any API key and sends no Authorization header", async () => {
+    process.env.RUNES_MODEL_BASE_URL = "http://localhost:8000/v1";
+    process.env.RUNES_SLM_MODEL = "Qwen/Qwen3-4B";
+
+    const fetchMock = vi.fn(async () =>
+      Response.json({
+        choices: [{ message: { content: '{"summary":"x","ops":[]}' } }],
+        usage: { prompt_tokens: 50, completion_tokens: 5 },
+      }),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+
+    const result = unwrap(await compileDiff(database, SESSION, request()));
+
+    expect(result.mode).toBe("live");
+    expect(result.modelId).toBe("Qwen/Qwen3-4B");
+
+    const [url, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit];
+    const headers = init.headers as Record<string, string>;
+    const sent = JSON.parse(String(init.body)) as Record<string, unknown>;
+
+    expect(url).toBe("http://localhost:8000/v1/chat/completions");
+    expect(headers.authorization).toBeUndefined();
+    expect(sent.chat_template_kwargs).toEqual({ enable_thinking: false });
   });
 });
 
@@ -181,7 +226,7 @@ describe("compile with a model key", () => {
     const result = unwrap(await compileDiff(database, SESSION, request({ prompt: "Cyan accent" })));
 
     expect(result.mode).toBe("live");
-    expect(result.modelId).toBe("accounts/fireworks/models/qwen3-4b");
+    expect(result.modelId).toBe("accounts/fireworks/models/muse-glimmer-30b");
     expect(result.metrics?.promptTokens).toBe(420);
     expect(result.metrics?.completionTokens).toBe(60);
     expect(result.metrics?.tokensPerSec).toBeGreaterThan(0);
@@ -193,7 +238,7 @@ describe("compile with a model key", () => {
     expect(init.headers).toMatchObject({ authorization: "Bearer test-key" });
 
     const sent = JSON.parse(String(init.body)) as Record<string, unknown>;
-    expect(sent.chat_template_kwargs).toEqual({ enable_thinking: false });
+    expect(sent.reasoning_effort).toBe("low");
   });
 
   it("sends the live DOM tree in the user message and reports it back", async () => {

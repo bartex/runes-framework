@@ -1,8 +1,9 @@
 import type { RunesDatabase } from "@/lib/db/connection";
-import { listMetricKeys, listRecords } from "@/lib/db/record-store";
+import { listMetricKeys, listRecords, listTelemetry } from "@/lib/db/record-store";
 import { ensureSession, getCurrentVersion } from "@/lib/db/session-store";
 import { industrialPlantPreset } from "@/lib/presets/industrial-plant";
 import { inspect, verify } from "@/lib/runes/engine";
+import { formatLiveMetrics, summarizeLiveMetrics } from "@/lib/runes/live-metrics";
 import { fail, succeed, type ServiceResult } from "@/lib/server/result";
 import {
   buildSystemPrompt,
@@ -124,7 +125,9 @@ export async function compileDiff(
   const graph = current.graph;
   const records = listRecords(database, sessionId);
   const metrics = listMetricKeys(database, sessionId);
-  const snapshot = inspect(graph, metrics);
+  const telemetry = listTelemetry(database, sessionId);
+  const liveMetrics = formatLiveMetrics(summarizeLiveMetrics(graph, telemetry, records));
+  const snapshot = `${inspect(graph, metrics)}\n${liveMetrics}`;
   const estimatedTokens = estimateTokens(snapshot);
   const dom = readDomSnapshot(request.domSnapshot);
   const entityIds = graph.entities.map((entity) => entity.id);
@@ -146,7 +149,7 @@ export async function compileDiff(
   }
 
   const config = resolveModelRouterConfig(process.env);
-  const liveAvailable = config.apiKey !== null;
+  const liveAvailable = config.liveAvailable;
   const mode = resolveMode(request.mode, liveAvailable);
 
   if (mode === "preset") {
@@ -174,7 +177,7 @@ export async function compileDiff(
     return fail(
       HTTP_BAD_REQUEST,
       "live_unavailable",
-      "Live inference needs FIREWORKS_API_KEY or RUNES_MODEL_API_KEY on the server",
+      "Live inference needs FIREWORKS_API_KEY for Fireworks, or RUNES_MODEL_BASE_URL for a self-hosted model",
     );
   }
 

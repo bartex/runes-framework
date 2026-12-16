@@ -21,7 +21,7 @@ import {
   type SessionState,
 } from "@/lib/db/session-store";
 import { industrialPlantPreset } from "@/lib/presets/industrial-plant";
-import { resolveModelRouterConfig } from "@/lib/compile/model-router";
+import { resolveModelRouterConfig, type HostingMode } from "@/lib/compile/model-router";
 import {
   apply,
   evaluateWriteGuards,
@@ -74,6 +74,7 @@ const RunActionRequestSchema = z.strictObject({
 
 export interface RuntimeInfo {
   liveInference: boolean;
+  hostingMode: HostingMode;
   models: {
     slm: string;
     base: string;
@@ -199,7 +200,8 @@ function runtimeInfo(): RuntimeInfo {
   const config = resolveModelRouterConfig(process.env);
 
   return {
-    liveInference: config.apiKey !== null,
+    liveInference: config.liveAvailable,
+    hostingMode: config.hostingMode,
     models: config.models,
   };
 }

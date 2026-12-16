@@ -59,6 +59,39 @@ afterEach(() => {
 });
 
 describe("session payload", () => {
+  it("reports the hosting mode of the model router", () => {
+    const saved = {
+      key: process.env.FIREWORKS_API_KEY,
+      runesKey: process.env.RUNES_MODEL_API_KEY,
+      url: process.env.RUNES_MODEL_BASE_URL,
+    };
+    delete process.env.FIREWORKS_API_KEY;
+    delete process.env.RUNES_MODEL_API_KEY;
+
+    try {
+      process.env.RUNES_MODEL_BASE_URL = "http://localhost:8000/v1";
+      const selfHosted = unwrap(openSession(database, SESSION)).runtime;
+
+      delete process.env.RUNES_MODEL_BASE_URL;
+      const offline = unwrap(openSession(database, SESSION)).runtime;
+
+      expect(selfHosted).toMatchObject({ liveInference: true, hostingMode: "self-hosted" });
+      expect(offline).toMatchObject({ liveInference: false, hostingMode: "offline-preset" });
+    } finally {
+      for (const [name, value] of [
+        ["FIREWORKS_API_KEY", saved.key],
+        ["RUNES_MODEL_API_KEY", saved.runesKey],
+        ["RUNES_MODEL_BASE_URL", saved.url],
+      ] as const) {
+        if (value === undefined) {
+          delete process.env[name];
+        } else {
+          process.env[name] = value;
+        }
+      }
+    }
+  });
+
   it("does not echo the session id inside the body", () => {
     const state = unwrap(openSession(database, SESSION));
 

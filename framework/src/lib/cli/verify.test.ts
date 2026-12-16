@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { industrialPlantGraph } from "@/lib/presets/industrial-plant";
 import { workOrdersDiff } from "@/lib/presets/industrial-plant-diffs";
-import { runCli } from "./verify";
+import { isBatchInput, runCli, runCliBatch } from "./verify";
 
 describe("verify cli", () => {
   it("verifies and applies a diff, returning the next graph", () => {
@@ -66,5 +66,27 @@ describe("verify cli", () => {
 
     expect(result.ok).toBe(false);
     expect(result.verification?.errors[0].code).toBe("block_metric_unknown");
+  });
+
+  it("treats arrays as batches and single objects as one run", () => {
+    const valid = { graph: industrialPlantGraph, diff: workOrdersDiff };
+    const invalid = { graph: industrialPlantGraph, diff: { summary: "x", ops: [] } };
+
+    expect(isBatchInput([valid])).toBe(true);
+    expect(isBatchInput(valid)).toBe(false);
+
+    const results = runCliBatch([valid, invalid]);
+
+    expect(results).toHaveLength(2);
+    expect(results[0].ok).toBe(true);
+    expect(results[1].ok).toBe(false);
+    expect(runCli(valid).ok).toBe(true);
+  });
+
+  it("rejects a non-object input instead of throwing", () => {
+    const result = runCli(null as never);
+
+    expect(result.ok ? "" : result.error.code).toBe("invalid_input");
+    expect(runCliBatch([null])[0].ok).toBe(false);
   });
 });

@@ -2,6 +2,7 @@
 
 import { ChevronRight, History, RotateCcw, ScanSearch } from "lucide-react";
 import { useState } from "react";
+import type { HostingMode } from "@/lib/compile/model-router";
 import type { VersionSummary } from "@/lib/db/session-store";
 import { RuneSurface } from "./RuneSurface";
 import { useRunes } from "./runes-context";
@@ -13,7 +14,7 @@ interface HeaderProps {
   onToggleInspect: () => void;
   onRollback: (version: number) => void;
   onReset: () => void;
-  liveInference: boolean;
+  hostingMode: HostingMode;
   draftNotice: string | null;
   busy: boolean;
 }
@@ -26,6 +27,30 @@ interface PendingRollback {
 
 const VISIBLE_VERSIONS = 6;
 
+interface HostingStatus {
+  label: string;
+  tone: string;
+  hint: string;
+}
+
+const HOSTING_STATUS: Record<HostingMode, HostingStatus> = {
+  fireworks: {
+    label: "Fireworks SMI",
+    tone: "var(--r-success)",
+    hint: "Compile calls the Runes SLM on Fireworks serverless",
+  },
+  "self-hosted": {
+    label: "Self-hosted SLM",
+    tone: "var(--r-success)",
+    hint: "Compile calls the model at RUNES_MODEL_BASE_URL, no API key needed",
+  },
+  "offline-preset": {
+    label: "Offline demo mode",
+    tone: "var(--r-warning)",
+    hint: "Set FIREWORKS_API_KEY or RUNES_MODEL_BASE_URL for live inference; the demo presets still run",
+  },
+};
+
 export function Header({
   history,
   viewLabel,
@@ -33,7 +58,7 @@ export function Header({
   onToggleInspect,
   onRollback,
   onReset,
-  liveInference,
+  hostingMode,
   draftNotice,
   busy,
 }: HeaderProps) {
@@ -83,19 +108,9 @@ export function Header({
           </span>
         )}
 
-        <span
-          className="chip"
-          title={
-            liveInference
-              ? "A model key is configured, so compile calls the model"
-              : "Set FIREWORKS_API_KEY for live inference; the demo presets still run"
-          }
-        >
-          <span
-            className="dot"
-            style={{ background: liveInference ? "var(--r-success)" : "var(--r-warning)" }}
-          />
-          {liveInference ? "Live inference" : "Offline demo mode"}
+        <span className="chip" title={HOSTING_STATUS[hostingMode].hint}>
+          <span className="dot" style={{ background: HOSTING_STATUS[hostingMode].tone }} />
+          {HOSTING_STATUS[hostingMode].label}
         </span>
 
         {pending === null ? (
