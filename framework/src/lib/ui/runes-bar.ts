@@ -220,3 +220,53 @@ export function versionLabel(version: number, isCurrent: boolean): string {
 
   return `v${version}`;
 }
+
+export type PanelSheet = "none" | "history" | "connection";
+export type SheetSource = "bar" | "more";
+
+export interface PanelState {
+  sheet: PanelSheet;
+  origin: SheetSource | null;
+  moreOpen: boolean;
+}
+
+export const PANEL_INITIAL: PanelState = { sheet: "none", origin: null, moreOpen: false };
+
+export type PanelEvent =
+  | { type: "open"; sheet: PanelSheet; source: SheetSource }
+  | { type: "close" }
+  | { type: "back" }
+  | { type: "toggle-more" }
+  | { type: "close-more" }
+  | { type: "dismiss" };
+
+export function panelReducer(state: PanelState, event: PanelEvent): PanelState {
+  switch (event.type) {
+    case "open": {
+      return { sheet: event.sheet, origin: event.source, moreOpen: false };
+    }
+    case "close": {
+      return { ...state, sheet: "none", origin: null };
+    }
+    case "back": {
+      if (state.origin !== "more") {
+        return state;
+      }
+
+      return { sheet: "none", origin: null, moreOpen: true };
+    }
+    case "toggle-more": {
+      return { sheet: "none", origin: null, moreOpen: !state.moreOpen };
+    }
+    case "close-more": {
+      return { ...state, moreOpen: false };
+    }
+    case "dismiss": {
+      return PANEL_INITIAL;
+    }
+  }
+}
+
+export function canGoBack(state: PanelState): boolean {
+  return state.origin === "more" && state.sheet !== "none";
+}

@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { VersionSummary } from "@/lib/db/session-store";
 import type { StoredRecord } from "@/lib/runes/schema";
 import {
+  canGoBack,
   CONNECTION_DOT_COLORS,
   connectionState,
   effectiveCompileMode,
@@ -9,6 +10,8 @@ import {
   formatVoiceTime,
   historyRows,
   HOSTING_INFO,
+  PANEL_INITIAL,
+  panelReducer,
   rollbackImpact,
   SHUTTLE_THREAD_COLORS,
   shuttleStatus,
@@ -177,5 +180,48 @@ describe("version history", () => {
     expect(versionLabel(2, false)).toBe("v2");
     expect(formatHistoryTime("not a date")).toBe("");
     expect(formatHistoryTime("2026-12-16T10:42:00.000Z")).toMatch(/^\d{2}:\d{2}$/);
+  });
+});
+
+describe("sheet back to More", () => {
+  it("remembers when a sheet was opened from the More menu", () => {
+    const fromMore = panelReducer(PANEL_INITIAL, {
+      type: "open",
+      sheet: "history",
+      source: "more",
+    });
+
+    expect(fromMore).toEqual({ sheet: "history", origin: "more", moreOpen: false });
+    expect(canGoBack(fromMore)).toBe(true);
+
+    const back = panelReducer(fromMore, { type: "back" });
+
+    expect(back).toEqual({ sheet: "none", origin: null, moreOpen: true });
+  });
+
+  it("has no back button for sheets opened from the version chip", () => {
+    const fromBar = panelReducer(PANEL_INITIAL, { type: "open", sheet: "history", source: "bar" });
+
+    expect(canGoBack(fromBar)).toBe(false);
+    expect(panelReducer(fromBar, { type: "back" })).toEqual(fromBar);
+  });
+
+  it("still closes the sheet and the menu on close, toggle and dismiss", () => {
+    const fromMore = panelReducer(PANEL_INITIAL, {
+      type: "open",
+      sheet: "connection",
+      source: "more",
+    });
+
+    expect(panelReducer(fromMore, { type: "close" })).toEqual({
+      sheet: "none",
+      origin: null,
+      moreOpen: false,
+    });
+    expect(panelReducer({ ...PANEL_INITIAL, moreOpen: true }, { type: "toggle-more" })).toEqual(
+      PANEL_INITIAL,
+    );
+    expect(panelReducer(fromMore, { type: "dismiss" })).toEqual(PANEL_INITIAL);
+    expect(panelReducer(fromMore, { type: "close-more" })).toEqual(fromMore);
   });
 });

@@ -1,4 +1,8 @@
-import type { RunesDataSource, TelemetryPoint } from "@/lib/runes/datasource";
+import {
+  RecordEntityMismatchError,
+  type RunesDataSource,
+  type TelemetryPoint,
+} from "@/lib/runes/datasource";
 import type { StoredRecord } from "@/lib/runes/schema";
 import type { RunesDatabase } from "./connection";
 import {
@@ -42,6 +46,10 @@ export class SqliteDataSource implements RunesDataSource {
     if (existing === undefined) {
       insertRecord(this.database, this.sessionId, record, now);
       return;
+    }
+
+    if (existing.entityId !== record.entityId) {
+      throw new RecordEntityMismatchError(record.id, existing.entityId, record.entityId);
     }
 
     updateRecordData(this.database, this.sessionId, record.id, record.data, now);

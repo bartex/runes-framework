@@ -1,6 +1,7 @@
 "use client";
 
 import {
+  ArrowLeft,
   Check,
   ChevronDown,
   Command,
@@ -20,6 +21,7 @@ import type { VersionSummary } from "@/lib/db/session-store";
 import type { CheckStatus } from "@/lib/runes/engine";
 import type { StoredRecord } from "@/lib/runes/schema";
 import {
+  canGoBack,
   CONNECTION_DOT_COLORS,
   connectionState,
   effectiveCompileMode,
@@ -27,6 +29,8 @@ import {
   formatVoiceTime,
   historyRows,
   HOSTING_INFO,
+  PANEL_INITIAL,
+  panelReducer,
   rollbackImpact,
   shuttleStatus,
   versionLabel,
@@ -85,7 +89,6 @@ interface RunesBarProps {
 }
 
 type DrawerTab = "inspect" | "verify" | "activate";
-type Sheet = "none" | "history" | "connection";
 
 const CHECK_TONES: Record<CheckStatus, string> = {
   passed: "var(--brand-ok)",
@@ -215,8 +218,7 @@ export function RunesBar({
   const [presetId, setPresetId] = useState<string | undefined>(undefined);
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [drawerTab, setDrawerTab] = useState<DrawerTab | null>(null);
-  const [moreOpen, setMoreOpen] = useState(false);
-  const [sheet, setSheet] = useState<Sheet>("none");
+  const [panel, dispatchPanel] = useReducer(panelReducer, PANEL_INITIAL);
   const [pendingRollback, setPendingRollback] = useState<RollbackImpact | null>(null);
   const [resetConfirm, setResetConfirm] = useState(false);
   const [focused, setFocused] = useState(false);
@@ -228,6 +230,9 @@ export function RunesBar({
   const recognizerRef = useRef<SpeechRecognizerLike | null>(null);
   const transcriptRef = useRef("");
 
+  const sheet = panel.sheet;
+  const moreOpen = panel.moreOpen;
+  const backToMore = canGoBack(panel);
   const rows = useMemo(() => historyRows(history, currentVersion), [history, currentVersion]);
   const connection = connectionState(hostingMode, compileError !== null);
   const threadStatus: ShuttleStatus = shuttleStatus({
@@ -260,8 +265,7 @@ export function RunesBar({
 
       setDrawerTab(null);
       setDrawerOpen(true);
-      setMoreOpen(false);
-      setSheet("none");
+      dispatchPanel({ type: "dismiss" });
       setVoiceNotice(null);
       onCompile({
         prompt: trimmed,
@@ -316,12 +320,12 @@ export function RunesBar({
       }
 
       if (moreOpen) {
-        setMoreOpen(false);
+        dispatchPanel({ type: "close-more" });
         return;
       }
 
       if (sheet !== "none") {
-        setSheet("none");
+        dispatchPanel({ type: "close" });
         setPendingRollback(null);
         return;
       }
@@ -355,13 +359,13 @@ export function RunesBar({
   }, [voice.phase]);
 
   function closeSheet() {
-    setSheet("none");
+    dispatchPanel({ type: "close" });
     setPendingRollback(null);
   }
 
   function startVoice() {
     setVoiceNotice(null);
-    setMoreOpen(false);
+    dispatchPanel({ type: "dismiss" });
     const recognizer = createSpeechRecognizer();
     recognizerRef.current = recognizer;
     transcriptRef.current = "";
@@ -489,7 +493,21 @@ export function RunesBar({
         {sheet === "connection" ? (
           <section aria-label="Connection" className={panelClass("p-4")}>
             <div className="mb-2 flex items-center justify-between gap-3">
-              <h3 className="text-sm">Connection</h3>
+              <div className="flex items-center gap-2">
+                {backToMore ? (
+                  <button
+                    type="button"
+                    className="btn btn--ghost btn--sm"
+                    onClick={() => {
+                      setPendingRollback(null);
+                      dispatchPanel({ type: "back" });
+                    }}
+                  >
+                    <ArrowLeft size={12} /> More
+                  </button>
+                ) : null}
+                <h3 className="text-sm">Connection</h3>
+              </div>
               <button
                 type="button"
                 aria-label="Close connection"
@@ -528,12 +546,26 @@ export function RunesBar({
         {sheet === "history" ? (
           <section aria-label="Version history" className={panelClass("p-4")}>
             <div className="mb-3 flex items-center justify-between gap-3">
-              <h3 className="text-sm">
-                Versions of this app{" "}
-                <span className="num font-mono text-xs font-normal text-[var(--brand-muted)]">
-                  {rows.length} versions
-                </span>
-              </h3>
+              <div className="flex min-w-0 items-center gap-2">
+                {backToMore ? (
+                  <button
+                    type="button"
+                    className="btn btn--ghost btn--sm"
+                    onClick={() => {
+                      setPendingRollback(null);
+                      dispatchPanel({ type: "back" });
+                    }}
+                  >
+                    <ArrowLeft size={12} /> More
+                  </button>
+                ) : null}
+                <h3 className="truncate text-sm">
+                  Versions of this app{" "}
+                  <span className="num font-mono text-xs font-normal text-[var(--brand-muted)]">
+                    {rows.length} versions
+                  </span>
+                </h3>
+              </div>
               <button
                 type="button"
                 aria-label="Close history"
@@ -828,7 +860,7 @@ export function RunesBar({
                 type="button"
                 aria-label="Close menu"
                 className="btn btn--quiet btn--sm px-1.5"
-                onClick={() => setMoreOpen(false)}
+                onClick={() => dispatchPanel({ type: "close-more" })}
               >
                 <X size={14} />
               </button>
@@ -879,7 +911,7 @@ export function RunesBar({
                         className="btn btn--ghost btn--sm rounded-full"
                         onClick={() => {
                           chooseIdea(preset.prompt, preset.id);
-                          setMoreOpen(false);
+                          dispatchPanel({ type: "close-more" });
                         }}
                       >
                         {presetLabel(preset.label)}
@@ -902,10 +934,7 @@ export function RunesBar({
               <button
                 type="button"
                 className="flex items-center justify-between gap-3 rounded-[7px] px-1.5 py-1.5 text-left hover:bg-[var(--brand-hover)]"
-                onClick={() => {
-                  setMoreOpen(false);
-                  setSheet("connection");
-                }}
+                onClick={() => dispatchPanel({ type: "open", sheet: "connection", source: "more" })}
               >
                 <span>
                   <span className="block text-[13px] font-semibold">Connection</span>
@@ -937,10 +966,7 @@ export function RunesBar({
               <button
                 type="button"
                 className="flex items-center justify-between gap-3 rounded-[7px] px-1.5 py-1.5 text-left hover:bg-[var(--brand-hover)]"
-                onClick={() => {
-                  setMoreOpen(false);
-                  setSheet("history");
-                }}
+                onClick={() => dispatchPanel({ type: "open", sheet: "history", source: "more" })}
               >
                 <span>
                   <span className="block text-[13px] font-semibold">Version history</span>
@@ -973,7 +999,7 @@ export function RunesBar({
                     className="btn btn--primary btn--sm"
                     onClick={() => {
                       setResetConfirm(false);
-                      setMoreOpen(false);
+                      dispatchPanel({ type: "dismiss" });
                       onReset();
                     }}
                   >
@@ -1043,8 +1069,12 @@ export function RunesBar({
               sheet === "history" ? "ring-2 ring-[var(--brand-accent-soft)]" : "",
             ].join(" ")}
             onClick={() => {
-              setMoreOpen(false);
-              setSheet(sheet === "history" ? "none" : "history");
+              if (sheet === "history") {
+                closeSheet();
+                return;
+              }
+
+              dispatchPanel({ type: "open", sheet: "history", source: "bar" });
             }}
           >
             <span className="dot" style={{ background: "var(--brand-ok)" }} />v{currentVersion} live
@@ -1187,12 +1217,9 @@ export function RunesBar({
               moreOpen ? "bg-[var(--brand-hover)]" : "",
             ].join(" ")}
             onClick={() => {
-              setMoreOpen((current) => !current);
+              dispatchPanel({ type: "toggle-more" });
               setResetConfirm(false);
-
-              if (sheet !== "none") {
-                closeSheet();
-              }
+              setPendingRollback(null);
             }}
           >
             <Ellipsis size={15} />

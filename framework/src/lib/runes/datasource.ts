@@ -14,3 +14,10 @@ export interface RunesDataSource {
   listTelemetry(metricKey?: string): TelemetryPoint[];
   listMetricKeys(): string[];
 }
+
+export class RecordEntityMismatchError extends Error {
+  constructor(recordId: string, existingEntityId: string, nextEntityId: string) {
+    super(`Record "${recordId}" belongs to entity "${existingEntityId}", not "${nextEntityId}"`);
+    this.name = "RecordEntityMismatchError";
+  }
+}

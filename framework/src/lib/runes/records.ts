@@ -106,3 +106,32 @@ export function labelForRecordId(records: readonly StoredRecord[], recordId: str
 
   return recordLabel(record);
 }
+
+export function findReferenceProblems(
+  graph: AppGraph,
+  entity: EntityDef,
+  data: RecordData,
+  records: readonly StoredRecord[],
+): FieldProblem[] {
+  const problems: FieldProblem[] = [];
+  const outgoingRelations = graph.relations.filter((relation) => relation.fromEntity === entity.id);
+
+  for (const relation of outgoingRelations) {
+    const referencedId = data[relation.fromField];
+
+    if (typeof referencedId !== "string") {
+      continue;
+    }
+
+    const targetExists = records.some(
+      (record) => record.id === referencedId && record.entityId === relation.toEntity,
+    );
+
+    if (!targetExists) {
+      const message = `No ${relation.toEntity} record with id "${referencedId}"`;
+      problems.push({ field: relation.fromField, message });
+    }
+  }
+
+  return problems;
+}

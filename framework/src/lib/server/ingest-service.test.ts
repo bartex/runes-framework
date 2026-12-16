@@ -1,5 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { compileDiff } from "@/lib/compile/compile-service";
+import { applyGraphDiff } from "./runtime-service";
+import { workOrdersDiff } from "@/lib/presets/industrial-plant-diffs";
 import { IN_MEMORY_DATABASE, openDatabase, type RunesDatabase } from "@/lib/db/connection";
 import { listRecords, listTelemetry } from "@/lib/db/record-store";
 import type { ServiceResult } from "./result";
@@ -201,5 +203,164 @@ describe("ingest records and telemetry", () => {
     expect(errorOf(tooMany)).toMatchObject({ status: 400, code: "invalid_request" });
     expect(errorOf(tooMuchTelemetry)).toMatchObject({ status: 400, code: "invalid_request" });
     expect(errorOf(extraKey)).toMatchObject({ status: 400, code: "invalid_request" });
+  });
+});
+
+describe("ingest safety", () => {
+  it("rejects a record whose reference points at nothing", () => {
+    const result = ingestData(database, SESSION, {
+      records: [
+        {
+          entityId: "alarm",
+          data: {
+            title: "Ghost",
+            asset_id: "asset-nope",
+            severity: "info",
+            metric_key: "temperature",
+            value: 1,
+            threshold: 2,
+            raised_at: NOW,
+          },
+        },
+      ],
+    });
+
+    expect(errorOf(result)).toMatchObject({ status: 422, code: "invalid_records" });
+    expect(listRecords(database, SESSION)).toHaveLength(6);
+  });
+
+  it("accepts a reference to a record created earlier in the same batch", () => {
+    const response = unwrap(
+      ingestData(database, SESSION, {
+        records: [
+          { id: "asset-p9", entityId: "asset", data: { name: "Pump-P9", kind: "compressor" } },
+          {
+            entityId: "alarm",
+            data: {
+              title: "Pump low flow",
+              asset_id: "asset-p9",
+              severity: "info",
+              metric_key: "pressure",
+              value: 1,
+              threshold: 2,
+              raised_at: NOW,
+            },
+          },
+        ],
+      }),
+    );
+
+    expect(response.records.added).toBe(2);
+  });
+
+  it("rejects a duplicate id inside one batch without writing anything", () => {
+    const result = ingestData(database, SESSION, {
+      records: [
+        { id: "asset-dup", entityId: "asset", data: { name: "One", kind: "compressor" } },
+        { id: "asset-dup", entityId: "asset", data: { name: "Two", kind: "compressor" } },
+      ],
+    });
+
+    expect(errorOf(result)).toMatchObject({ status: 422, code: "duplicate_record_id" });
+    expect(listRecords(database, SESSION).some((record) => record.id === "asset-dup")).toBe(false);
+  });
+
+  it("enforces backend guards on ingest", () => {
+    unwrap(applyGraphDiff(database, SESSION, { diff: workOrdersDiff, expectedVersion: 1 }));
+
+    const closed = ingestData(database, SESSION, {
+      records: [
+        {
+          entityId: "work_order",
+          data: { title: "Skip the guard", alarm_id: "alarm-0001", status: "closed" },
+        },
+      ],
+    });
+    const open = ingestData(database, SESSION, {
+      records: [{ entityId: "work_order", data: { title: "Open order", alarm_id: "alarm-0001" } }],
+    });
+
+    expect(errorOf(closed)).toMatchObject({ status: 422, code: "invalid_records" });
+    expect(unwrap(open).records.added).toBe(1);
+  });
+
+  it("enforces one_to_one uniqueness on ingest", () => {
+    const diff = {
+      summary: "One badge per alarm",
+      ops: [
+        {
+          op: "add_entity",
+          entity: {
+            id: "badge",
+            label: "Badge",
+            fields: [
+              { id: "label", label: "Label", type: "string", required: true },
+              { id: "alarm_id", label: "Alarm", type: "reference", required: true },
+            ],
+          },
+        },
+        {
+          op: "add_relation",
+          relation: {
+            id: "badge_alarm",
+            fromEntity: "badge",
+            fromField: "alarm_id",
+            toEntity: "alarm",
+            cardinality: "one_to_one",
+            label: "marks",
+          },
+        },
+        {
+          op: "add_dashboard_block",
+          block: {
+            id: "badges",
+            type: "entity_table",
+            title: "Badges",
+            entityId: "badge",
+            position: { x: 0, y: 9, w: 6, h: 3 },
+            config: {},
+          },
+        },
+      ],
+    };
+    unwrap(applyGraphDiff(database, SESSION, { diff }));
+
+    const first = ingestData(database, SESSION, {
+      records: [{ entityId: "badge", data: { label: "A", alarm_id: "alarm-0001" } }],
+    });
+    const second = ingestData(database, SESSION, {
+      records: [{ entityId: "badge", data: { label: "B", alarm_id: "alarm-0001" } }],
+    });
+
+    expect(unwrap(first).records.added).toBe(1);
+    expect(errorOf(second)).toMatchObject({ status: 422, code: "invalid_records" });
+  });
+
+  it("normalizes telemetry timestamps to ISO and trims asset ids", () => {
+    unwrap(
+      ingestData(database, SESSION, {
+        telemetry: [
+          {
+            assetId: "  asset-t1  ",
+            metricKey: "torque",
+            ts: "2026-12-16T13:00:00+01:00",
+            value: 9,
+          },
+        ],
+      }),
+    );
+
+    const point = listTelemetry(database, SESSION).find((entry) => entry.metricKey === "torque");
+
+    expect(point?.assetId).toBe("asset-t1");
+    expect(point?.ts).toBe("2026-12-16T12:00:00.000Z");
+  });
+
+  it("rejects a blank asset id", () => {
+    const result = ingestData(database, SESSION, {
+      telemetry: [{ assetId: "   ", metricKey: "torque", ts: NOW, value: 1 }],
+    });
+
+    expect(errorOf(result)).toMatchObject({ status: 400, code: "invalid_request" });
   });
 });

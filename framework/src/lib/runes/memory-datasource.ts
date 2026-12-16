@@ -1,4 +1,4 @@
-import type { RunesDataSource, TelemetryPoint } from "./datasource";
+import { RecordEntityMismatchError, type RunesDataSource, type TelemetryPoint } from "./datasource";
 import type { StoredRecord } from "./schema";
 
 export interface MemoryDataSourceSeed {
@@ -53,6 +53,12 @@ export class MemoryDataSource implements RunesDataSource {
   }
 
   upsertRecord(record: StoredRecord): void {
+    const existing = this.records.get(record.id);
+
+    if (existing !== undefined && existing.entityId !== record.entityId) {
+      throw new RecordEntityMismatchError(record.id, existing.entityId, record.entityId);
+    }
+
     this.records.set(record.id, cloneRecord(record));
   }
 

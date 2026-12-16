@@ -5,10 +5,13 @@ import { insertTelemetry } from "@/lib/db/record-store";
 import { ensureSession, getCurrentVersion } from "@/lib/db/session-store";
 import { SqliteDataSource } from "@/lib/db/sqlite-datasource";
 import { industrialPlantPreset } from "@/lib/presets/industrial-plant";
+import { evaluateWriteGuards } from "@/lib/runes/engine";
 import { findEntity } from "@/lib/runes/integrity";
 import {
   applyDefaults,
   findMissingRequired,
+  findReferenceProblems,
+  findUniquenessProblems,
   validatePayload,
   type FieldProblem,
 } from "@/lib/runes/records";
@@ -32,13 +35,14 @@ const IngestRecordSchema = z.strictObject({
 });
 
 const IngestTelemetrySchema = z.strictObject({
-  assetId: z.string().min(1).max(128),
+  assetId: z.string().trim().min(1).max(128),
   metricKey: IdSchema,
   ts: z
     .string()
     .min(1)
     .max(64)
-    .refine((value) => !Number.isNaN(Date.parse(value)), "ts must be a date"),
+    .refine((value) => !Number.isNaN(Date.parse(value)), "ts must be a date")
+    .transform((value) => new Date(value).toISOString()),
   value: z.number().finite(),
 });
 
@@ -78,8 +82,24 @@ function prepareRecords(
 ): ServiceResult<PreparedRecord[]> {
   const prepared: PreparedRecord[] = [];
   const problems: Array<{ field: string; message: string }> = [];
+  const batchIds = new Map<string, number>();
+  let workingRecords: StoredRecord[] = dataSource.listRecords();
 
   for (const [index, item] of input.entries()) {
+    if (item.id !== undefined) {
+      const previousIndex = batchIds.get(item.id);
+
+      if (previousIndex !== undefined) {
+        const message = `Record "${item.id}" appears twice in this batch (records[${previousIndex}] and records[${index}])`;
+        return fail(HTTP_UNPROCESSABLE, "duplicate_record_id", message, {
+          field: `records[${index}].id`,
+          previousIndex,
+        });
+      }
+
+      batchIds.set(item.id, index);
+    }
+
     const entity = findEntity(graph, item.entityId);
 
     if (entity === undefined) {
@@ -122,10 +142,50 @@ function prepareRecords(
       continue;
     }
 
-    prepared.push({
-      record: { id: item.id ?? newRecordId(entity.id), entityId: entity.id, data },
-      exists: existing !== undefined,
+    const referenceProblems = findReferenceProblems(graph, entity, data, workingRecords);
+    const uniquenessProblems = findUniquenessProblems(
+      graph,
+      entity,
+      data,
+      workingRecords,
+      existing?.id,
+    );
+    const recordProblems = [...referenceProblems, ...uniquenessProblems];
+
+    if (recordProblems.length > 0) {
+      for (const problem of recordProblems) {
+        problems.push({
+          field: `records[${index}].data.${problem.field}`,
+          message: problem.message,
+        });
+      }
+      continue;
+    }
+
+    const guards = evaluateWriteGuards(graph, {
+      entityId: entity.id,
+      current: existing?.data ?? null,
+      payload: data,
     });
+
+    if (!guards.ok) {
+      for (const violation of guards.violations) {
+        problems.push({
+          field: `records[${index}].data.${violation.field}`,
+          message: violation.message,
+        });
+      }
+      continue;
+    }
+
+    const record: StoredRecord = {
+      id: item.id ?? newRecordId(entity.id),
+      entityId: entity.id,
+      data: guards.nextState,
+    };
+
+    prepared.push({ record, exists: existing !== undefined });
+    workingRecords = [...workingRecords.filter((entry) => entry.id !== record.id), record];
   }
 
   if (problems.length > 0) {

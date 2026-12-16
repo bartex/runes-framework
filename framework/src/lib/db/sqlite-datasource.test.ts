@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { RecordEntityMismatchError } from "@/lib/runes/datasource";
 import { MemoryDataSource } from "@/lib/runes/memory-datasource";
 import { industrialPlantPreset } from "@/lib/presets/industrial-plant";
 import type { RunesDataSource } from "@/lib/runes/datasource";
@@ -85,5 +86,18 @@ describe("SqliteDataSource parity with MemoryDataSource", () => {
 
     expect(sqlite.listRecords("alarm").map((record) => record.id)).toContain("alarm-extra");
     expect(sqlite.listMetricKeys()).toContain("torque");
+  });
+});
+
+describe("upsert entity mismatch", () => {
+  it("both data sources refuse to move a record id to another entity", () => {
+    const memory = new MemoryDataSource({ records: seed.records });
+    const sqlite = new SqliteDataSource(database, SESSION);
+    const mismatch = { id: "asset-t1", entityId: "alarm", data: { title: "Clash" } };
+
+    expect(() => memory.upsertRecord(mismatch)).toThrow(RecordEntityMismatchError);
+    expect(() => sqlite.upsertRecord(mismatch)).toThrow(RecordEntityMismatchError);
+    expect(memory.getRecord("asset-t1")?.entityId).toBe("asset");
+    expect(sqlite.getRecord("asset-t1")?.entityId).toBe("asset");
   });
 });
