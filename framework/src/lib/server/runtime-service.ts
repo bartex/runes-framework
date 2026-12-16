@@ -1,15 +1,8 @@
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import type { RunesDatabase } from "@/lib/db/connection";
-import {
-  backfillFieldDefault,
-  getRecord,
-  insertRecord,
-  listMetricKeys,
-  listRecords,
-  pruneOrphanRecords,
-  updateRecordData,
-} from "@/lib/db/record-store";
+import { backfillFieldDefault, pruneOrphanRecords } from "@/lib/db/record-store";
+import { SqliteDataSource } from "@/lib/db/sqlite-datasource";
 import {
   appendGraphVersion,
   ensureSession,
@@ -246,8 +239,9 @@ export function verifyGraphDiff(
     return conflict(current.version);
   }
 
-  const records = listRecords(database, sessionId);
-  const metrics = listMetricKeys(database, sessionId);
+  const dataSource = new SqliteDataSource(database, sessionId);
+  const records = dataSource.listRecords();
+  const metrics = dataSource.listMetricKeys();
   const verification = verify(current.graph, request.data.diff, records, metrics);
 
   return succeed({ version: current.version, verification });
@@ -271,8 +265,9 @@ export function applyGraphDiff(
     return conflict(current.version);
   }
 
-  const records = listRecords(database, sessionId);
-  const metrics = listMetricKeys(database, sessionId);
+  const dataSource = new SqliteDataSource(database, sessionId);
+  const records = dataSource.listRecords();
+  const metrics = dataSource.listMetricKeys();
   const result = apply(current.graph, request.data.diff, records, metrics);
 
   if (!result.ok) {
@@ -410,7 +405,8 @@ export function createRecord(
     }
 
     const data = applyDefaults(entity, request.data.data);
-    const records = listRecords(database, sessionId);
+    const dataSource = new SqliteDataSource(database, sessionId);
+    const records = dataSource.listRecords();
     const stateCheck = checkRecordState(graph, entity, data, records);
     if (!stateCheck.ok) {
       return stateCheck;
@@ -427,7 +423,7 @@ export function createRecord(
     }
 
     const record: StoredRecord = { id: newRecordId(entityId), entityId, data: guards.nextState };
-    insertRecord(database, sessionId, record, new Date());
+    dataSource.upsertRecord(record);
 
     return succeed(record);
   });
@@ -490,9 +486,10 @@ export function runAction(
       return fail(HTTP_BAD_REQUEST, "record_id_required", `Action "${actionId}" needs a recordId`);
     }
 
+    const dataSource = new SqliteDataSource(database, sessionId);
     let existing: StoredRecord | undefined;
     if (recordId !== undefined) {
-      existing = getRecord(database, sessionId, recordId);
+      existing = dataSource.getRecord(recordId);
     }
 
     const recordMissing = existing === undefined || existing.entityId !== action.entityId;
@@ -520,25 +517,24 @@ export function runAction(
       );
     }
 
-    const records = listRecords(database, sessionId);
+    const records = dataSource.listRecords();
     const stateCheck = checkRecordState(graph, entity, guards.nextState, records, existing?.id);
     if (!stateCheck.ok) {
       return stateCheck;
     }
 
-    const now = new Date();
     if (existing === undefined) {
       const record: StoredRecord = {
         id: newRecordId(entity.id),
         entityId: entity.id,
         data: guards.nextState,
       };
-      insertRecord(database, sessionId, record, now);
+      dataSource.upsertRecord(record);
       return succeed({ actionId, record });
     }
 
-    updateRecordData(database, sessionId, existing.id, guards.nextState, now);
     const updated: StoredRecord = { ...existing, data: guards.nextState };
+    dataSource.upsertRecord(updated);
 
     return succeed({ actionId, record: updated });
   });

@@ -1,9 +1,6 @@
-export interface TelemetryPoint {
-  assetId: string;
-  metricKey: string;
-  ts: string;
-  value: number;
-}
+import type { TelemetryPoint } from "@/lib/runes/datasource";
+
+export type { TelemetryPoint };
 
 export interface MetricProfile {
   assetId: string;

@@ -5,6 +5,7 @@ import { workOrdersDiff } from "@/lib/presets/industrial-plant-diffs";
 import { SESSION_COOKIE, SESSION_HEADER } from "@/lib/http/session";
 import { POST as runActionRoute } from "./actions/[actionId]/route";
 import { POST as compileRoute } from "./compile/route";
+import { POST as ingestRoute } from "./ingest/route";
 import { POST as applyRoute } from "./graph/apply/route";
 import { POST as resetRoute } from "./session/reset/route";
 import { GET as sessionRoute } from "./session/route";
@@ -204,5 +205,44 @@ describe("hero flow over HTTP", () => {
     );
     const resetBody = await resetResponse.json();
     expect(resetBody.graph.version).toBe(1);
+  });
+});
+
+describe("ingest over HTTP", () => {
+  it("adds a record and a telemetry metric to the session", async () => {
+    const response = await ingestRoute(
+      jsonRequest(
+        "/api/ingest",
+        {
+          records: [
+            { id: "asset-p7", entityId: "asset", data: { name: "Pump-P7", kind: "compressor" } },
+          ],
+          telemetry: [
+            {
+              assetId: "asset-t1",
+              metricKey: "torque",
+              ts: "2026-12-16T12:00:00.000Z",
+              value: 12.5,
+            },
+          ],
+        },
+        sessionHeaders(TEST_SESSION),
+      ),
+    );
+    const body = await response.json();
+
+    expect(response.status).toBe(200);
+    expect(body.records.added).toBe(1);
+    expect(body.telemetry.added).toBe(1);
+    expect(body.metrics).toContain("torque");
+  });
+
+  it("rejects an oversized body with 413", async () => {
+    const padding = "x".repeat(300 * 1024);
+    const response = await ingestRoute(
+      jsonRequest("/api/ingest", { padding }, sessionHeaders(TEST_SESSION)),
+    );
+
+    expect(response.status).toBe(413);
   });
 });

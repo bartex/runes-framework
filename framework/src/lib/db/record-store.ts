@@ -32,7 +32,7 @@ export function listRecords(database: RunesDatabase, sessionId: string): StoredR
     SELECT id, entity_id, data_json
     FROM records
     WHERE session_id = ?
-    ORDER BY entity_id, created_at, id
+    ORDER BY entity_id, id
   `);
   const rows = statement.all(sessionId);
 

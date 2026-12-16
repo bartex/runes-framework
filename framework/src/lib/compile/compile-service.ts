@@ -1,5 +1,5 @@
 import type { RunesDatabase } from "@/lib/db/connection";
-import { listMetricKeys, listRecords, listTelemetry } from "@/lib/db/record-store";
+import { SqliteDataSource } from "@/lib/db/sqlite-datasource";
 import { ensureSession, getCurrentVersion } from "@/lib/db/session-store";
 import { industrialPlantPreset } from "@/lib/presets/industrial-plant";
 import { inspect, verify } from "@/lib/runes/engine";
@@ -123,9 +123,10 @@ export async function compileDiff(
   }
 
   const graph = current.graph;
-  const records = listRecords(database, sessionId);
-  const metrics = listMetricKeys(database, sessionId);
-  const telemetry = listTelemetry(database, sessionId);
+  const dataSource = new SqliteDataSource(database, sessionId);
+  const records = dataSource.listRecords();
+  const metrics = dataSource.listMetricKeys();
+  const telemetry = dataSource.listTelemetry();
   const liveMetrics = formatLiveMetrics(summarizeLiveMetrics(graph, telemetry, records));
   const snapshot = `${inspect(graph, metrics)}\n${liveMetrics}`;
   const estimatedTokens = estimateTokens(snapshot);

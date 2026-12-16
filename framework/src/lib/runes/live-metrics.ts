@@ -1,6 +1,6 @@
-import type { TelemetryPoint } from "@/lib/presets/telemetry";
-import type { AppGraph, StoredRecord } from "@/lib/runes/schema";
-import { labelForRecordId } from "@/lib/ui/records";
+import type { TelemetryPoint } from "./datasource";
+import { labelForRecordId } from "./records";
+import type { AppGraph, StoredRecord } from "./schema";
 
 export interface LiveMetricSummary {
   metricKey: string;
