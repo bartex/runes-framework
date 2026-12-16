@@ -27,7 +27,7 @@ def load_system_prompt() -> str:
     return prompt
 
 
-SYSTEM_PROMPT: str = load_system_prompt() if _SYSTEM_PROMPT_PATH.exists() else ""
+SYSTEM_PROMPT: str = load_system_prompt()
 
 
 def _format_scalar(value: Any) -> str:
@@ -274,6 +274,22 @@ def inspect_graph(
     return "\n".join(lines)
 
 
+def _format_dom_node(
+    rune_id: str,
+    kind: str,
+    parent: str | None,
+    rect: tuple[int, int, int, int],
+    hidden: bool,
+    label: str,
+) -> str:
+    """Format one LIVE DOM TREE line matching formatNode in framework/src/lib/ui/dom-inspector.ts."""
+    parent_part = "" if parent is None else f"<{parent}"
+    x, y, w, h = rect
+    hidden_part = " (hidden)" if hidden else ""
+    label_part = "" if not label else f' "{label}"'
+    return f"- {rune_id} {kind}{parent_part} [{x},{y} {w}x{h}]{hidden_part}{label_part}"
+
+
 def synthesize_dom_tree(graph: dict[str, Any]) -> str:
     """Synthesize a compact LIVE DOM TREE string matching framework/src/lib/ui/dom-inspector.ts."""
     nav = graph.get("navigation", {})
@@ -284,14 +300,29 @@ def synthesize_dom_tree(graph: dict[str, Any]) -> str:
         return bool(surfaces.get(rune_id, {}).get("hidden"))
 
     header_label = surfaces.get("shell_header", {}).get("label") or nav.get("brandTitle", "Runes")
-    nodes.append(f'- shell_header shell [0,0 1440x56] "{header_label}"' + (" (hidden)" if _is_hidden("shell_header") else ""))
+    nodes.append(
+        _format_dom_node(
+            rune_id="shell_header",
+            kind="shell",
+            parent=None,
+            rect=(0, 0, 1440, 56),
+            hidden=_is_hidden("shell_header"),
+            label=header_label,
+        )
+    )
 
     sidebar_visible = nav.get("sidebarVisible", True) and not _is_hidden("shell_sidebar")
     sidebar_w = 56 if nav.get("sidebarPosition") == "collapsed" else 224
     sidebar_x = 1440 - sidebar_w if nav.get("sidebarPosition") == "right" else 0
     nodes.append(
-        f'- shell_sidebar shell [{sidebar_x},56 {sidebar_w}x844] "{nav.get("brandTitle", "")}"'
-        + ("" if sidebar_visible else " (hidden)")
+        _format_dom_node(
+            rune_id="shell_sidebar",
+            kind="shell",
+            parent=None,
+            rect=(sidebar_x, 56, sidebar_w, 844),
+            hidden=not sidebar_visible,
+            label=nav.get("brandTitle", ""),
+        )
     )
 
     for idx, item in enumerate(nav.get("items", [])):
@@ -299,8 +330,14 @@ def synthesize_dom_tree(graph: dict[str, Any]) -> str:
         lbl = surfaces.get(rid, {}).get("label") or item["label"]
         hidden = (not sidebar_visible) or _is_hidden(rid)
         nodes.append(
-            f'- {rid} nav<shell_sidebar [{sidebar_x + 8},{72 + idx * 38} {max(40, sidebar_w - 16)}x34] "{lbl}"'
-            + (" (hidden)" if hidden else "")
+            _format_dom_node(
+                rune_id=rid,
+                kind="nav",
+                parent="shell_sidebar",
+                rect=(sidebar_x + 8, 72 + idx * 38, max(40, sidebar_w - 16), 34),
+                hidden=hidden,
+                label=lbl,
+            )
         )
 
     canvas_x = 0 if nav.get("sidebarPosition") == "right" or not sidebar_visible else sidebar_w + 16
@@ -322,8 +359,14 @@ def synthesize_dom_tree(graph: dict[str, Any]) -> str:
         lbl = surfaces.get(rid, {}).get("label") or block["title"]
         block_hidden = _is_hidden(rid)
         nodes.append(
-            f'- {rid} block [{bx},{by} {bw}x{bh}] "{lbl}"'
-            + (" (hidden)" if block_hidden else "")
+            _format_dom_node(
+                rune_id=rid,
+                kind="block",
+                parent=None,
+                rect=(bx, by, bw, bh),
+                hidden=block_hidden,
+                label=lbl,
+            )
         )
         btype = block.get("type")
         entity_id = block.get("entityId")
@@ -333,8 +376,14 @@ def synthesize_dom_tree(graph: dict[str, Any]) -> str:
                 albl = surfaces.get(arid, {}).get("label") or action["label"]
                 ahidden = block_hidden or _is_hidden(arid)
                 nodes.append(
-                    f'- {arid} action<{rid} [{bx + 12 + a_idx * 96},{by + 64} 88x28] "{albl}"'
-                    + (" (hidden)" if ahidden else "")
+                    _format_dom_node(
+                        rune_id=arid,
+                        kind="action",
+                        parent=rid,
+                        rect=(bx + 12 + a_idx * 96, by + 64, 88, 28),
+                        hidden=ahidden,
+                        label=albl,
+                    )
                 )
 
     header = f"LIVE DOM TREE ({len(nodes)} nodes, x,y,w,h in px):"
