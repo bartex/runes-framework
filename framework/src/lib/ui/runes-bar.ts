@@ -1,0 +1,222 @@
+import type { HostingMode } from "@/lib/compile/model-router";
+import type { VersionSummary } from "@/lib/db/session-store";
+import type { StoredRecord } from "@/lib/runes/schema";
+
+export type ShuttleStatus = "idle" | "working" | "failed" | "success";
+
+export const SHUTTLE_THREAD_COLORS: Record<ShuttleStatus, string> = {
+  idle: "#14532D",
+  working: "#7FAE92",
+  failed: "#C0262D",
+  success: "#18794A",
+};
+
+export type RunMode = "live" | "instant";
+export type CompileMode = "live" | "preset";
+
+export function effectiveCompileMode(runMode: RunMode, hostingMode: HostingMode): CompileMode {
+  if (runMode === "instant" || hostingMode === "offline-preset") {
+    return "preset";
+  }
+
+  return "live";
+}
+
+export interface HostingInfo {
+  label: string;
+  description: string;
+}
+
+export const HOSTING_INFO: Record<HostingMode, HostingInfo> = {
+  fireworks: {
+    label: "Fireworks SMI",
+    description: "Cloud model hosted by Fireworks. Needs internet.",
+  },
+  "self-hosted": {
+    label: "Self-hosted SLM",
+    description: "Model on your own network. No data leaves the plant.",
+  },
+  "offline-preset": {
+    label: "Offline demo mode",
+    description: "No model calls. Instant presets only.",
+  },
+};
+
+export type ConnectionState = "connected" | "demo" | "failed";
+
+export function connectionState(hostingMode: HostingMode, failed: boolean): ConnectionState {
+  if (failed) {
+    return "failed";
+  }
+
+  return hostingMode === "offline-preset" ? "demo" : "connected";
+}
+
+export const CONNECTION_DOT_COLORS: Record<ConnectionState, string> = {
+  connected: "#1F7A4D",
+  demo: "#8A5A00",
+  failed: "#B4232A",
+};
+
+export interface ThreadInput {
+  compiling: boolean;
+  recording: boolean;
+  transcribing: boolean;
+  failed: boolean;
+  activated: boolean;
+}
+
+export function shuttleStatus(input: ThreadInput): ShuttleStatus {
+  if (input.compiling || input.recording || input.transcribing) {
+    return "working";
+  }
+
+  if (input.failed) {
+    return "failed";
+  }
+
+  if (input.activated) {
+    return "success";
+  }
+
+  return "idle";
+}
+
+export type VoicePhase = "idle" | "recording" | "transcribing" | "review";
+
+export interface VoiceState {
+  phase: VoicePhase;
+  seconds: number;
+  transcript: string;
+}
+
+export const VOICE_INITIAL: VoiceState = { phase: "idle", seconds: 0, transcript: "" };
+
+export type VoiceEvent =
+  | { type: "start" }
+  | { type: "tick" }
+  | { type: "stop" }
+  | { type: "transcribed"; text: string }
+  | { type: "cancel" };
+
+export function voiceReducer(state: VoiceState, event: VoiceEvent): VoiceState {
+  switch (event.type) {
+    case "start": {
+      if (state.phase === "recording" || state.phase === "transcribing") {
+        return state;
+      }
+
+      return { phase: "recording", seconds: 0, transcript: "" };
+    }
+    case "tick": {
+      if (state.phase !== "recording") {
+        return state;
+      }
+
+      return { ...state, seconds: state.seconds + 1 };
+    }
+    case "stop": {
+      if (state.phase !== "recording") {
+        return state;
+      }
+
+      return { ...state, phase: "transcribing" };
+    }
+    case "transcribed": {
+      if (state.phase !== "transcribing") {
+        return state;
+      }
+
+      return { ...state, phase: "review", transcript: event.text };
+    }
+    case "cancel": {
+      return VOICE_INITIAL;
+    }
+  }
+}
+
+export function formatVoiceTime(seconds: number): string {
+  const minutes = Math.floor(seconds / 60);
+  const rest = seconds % 60;
+
+  return `${minutes}:${String(rest).padStart(2, "0")}`;
+}
+
+export function voiceLevels(step: number): number[] {
+  return Array.from({ length: 12 }, (_, index) => {
+    const wave = Math.sin(step * 0.7 + index * 0.9) * 0.5 + 0.5;
+    const jitter = Math.sin(step * 1.3 + index * 2.1) * 0.25;
+
+    return Math.max(0.15, Math.min(1, wave + jitter));
+  });
+}
+
+export interface HistoryRow {
+  version: number;
+  summary: string;
+  createdAt: string;
+  isCurrent: boolean;
+  isSeed: boolean;
+}
+
+export function historyRows(
+  history: readonly VersionSummary[],
+  currentVersion: number,
+): HistoryRow[] {
+  if (history.length === 0) {
+    return [];
+  }
+
+  const seedVersion = Math.min(...history.map((entry) => entry.version));
+
+  return [...history]
+    .sort((first, second) => second.version - first.version)
+    .map((entry) => ({
+      version: entry.version,
+      summary: entry.summary,
+      createdAt: entry.createdAt,
+      isCurrent: entry.version === currentVersion,
+      isSeed: entry.version === seedVersion,
+    }));
+}
+
+export interface RollbackImpact {
+  version: number;
+  removedRecords: number;
+  removedEntities: string[];
+}
+
+export function rollbackImpact(
+  history: readonly VersionSummary[],
+  targetVersion: number,
+  records: readonly StoredRecord[],
+): RollbackImpact | null {
+  const target = history.find((entry) => entry.version === targetVersion);
+
+  if (target === undefined) {
+    return null;
+  }
+
+  const removed = records.filter((record) => !target.entityIds.includes(record.entityId));
+  const removedEntities = [...new Set(removed.map((record) => record.entityId))];
+
+  return { version: targetVersion, removedRecords: removed.length, removedEntities };
+}
+
+export function formatHistoryTime(iso: string): string {
+  const date = new Date(iso);
+
+  if (Number.isNaN(date.getTime())) {
+    return "";
+  }
+
+  return date.toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" });
+}
+
+export function versionLabel(version: number, isCurrent: boolean): string {
+  if (isCurrent) {
+    return `v${version} live`;
+  }
+
+  return `v${version}`;
+}

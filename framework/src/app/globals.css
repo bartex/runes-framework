@@ -1,29 +1,50 @@
 @import "tailwindcss";
 
 :root {
-  --r-bg: #f2f2f3;
+  --r-bg: #f1f2ef;
   --r-surface: #ffffff;
-  --r-surface-alt: #f7f7f8;
-  --r-border: #e3e3e7;
-  --r-text: #0b0b0d;
-  --r-text-muted: #5d5d66;
-  --r-accent: #2552d0;
-  --r-danger: #c0262d;
-  --r-warning: #9a5800;
-  --r-success: #18794a;
+  --r-surface-alt: #f6f7f5;
+  --r-border: #dce0da;
+  --r-text: #0b0f0d;
+  --r-text-muted: #5a625c;
+  --r-accent: #14532d;
+  --r-danger: #b4232a;
+  --r-warning: #8a5a00;
+  --r-success: #1f7a4d;
   --r-radius: 12px;
   --r-radius-control: 7px;
   --r-gap: 12px;
   --r-pad: 16px;
   --r-control-h: 32px;
   --r-cell-y: 9px;
+
+  --brand-ground: #f1f2ef;
+  --brand-surface: #ffffff;
+  --brand-alt: #f6f7f5;
+  --brand-hover: #eef1ed;
+  --brand-ink: #0b0f0d;
+  --brand-muted: #5a625c;
+  --brand-deep: #14532d;
+  --brand-bottle: #0a3a23;
+  --brand-moss: #3e6b52;
+  --brand-sage: #7fae92;
+  --brand-mist: #dce5dd;
+  --brand-line: #dce0da;
+  --brand-line-strong: #c3cac2;
+  --brand-ok: #1f7a4d;
+  --brand-ok-soft: #e2f0e7;
+  --brand-bad: #b4232a;
+  --brand-bad-soft: #f8e4e5;
+  --brand-warn: #8a5a00;
+  --brand-warn-soft: #f6ecd8;
+  --brand-accent-soft: #dce8e0;
   color-scheme: light;
 }
 
 @theme inline {
   --color-background: var(--r-bg);
   --color-foreground: var(--r-text);
-  --font-sans: var(--font-figtree), system-ui, sans-serif;
+  --font-sans: var(--font-geist-sans), system-ui, sans-serif;
   --font-mono: var(--font-geist-mono), ui-monospace, monospace;
 }
 
@@ -178,12 +199,12 @@
   }
 
   .btn--primary {
-    background: var(--r-accent);
+    background: var(--brand-deep);
     color: #ffffff;
   }
 
   .btn--primary:hover {
-    background: color-mix(in srgb, var(--r-accent) 86%, var(--r-text));
+    background: var(--brand-bottle);
   }
 
   .btn--ghost {
@@ -193,7 +214,7 @@
   }
 
   .btn--ghost:hover {
-    border-color: var(--r-accent);
+    border-color: var(--brand-deep);
   }
 
   .btn--quiet {

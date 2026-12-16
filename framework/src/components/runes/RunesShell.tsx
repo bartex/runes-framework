@@ -9,7 +9,7 @@ import { inspectDomTree } from "@/lib/ui/dom-inspector";
 import { prefersDarkScheme, themeToCssVars } from "@/lib/ui/theme";
 import { DashboardCanvas } from "./DashboardCanvas";
 import { Header } from "./Header";
-import { RunesBar, type CompileRequestView } from "./RunesBar";
+import { RunesBar, type ActivationInfo, type CompileRequestView } from "./RunesBar";
 import { SideNav, type ActiveView } from "./SideNav";
 import { EntityTableBlock } from "./blocks/EntityTableBlock";
 import { RuneSurface } from "./RuneSurface";
@@ -92,6 +92,7 @@ export function RunesShell() {
   const [busy, setBusy] = useState(false);
   const [banner, setBanner] = useState<string | null>(null);
   const [draftNotice, setDraftNotice] = useState<string | null>(null);
+  const [activation, setActivation] = useState<ActivationInfo | null>(null);
   const noticeTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const appRef = useRef<HTMLDivElement>(null);
 
@@ -187,7 +188,7 @@ export function RunesShell() {
   );
 
   const applyDiff = useCallback(
-    async (diff: unknown, expectedVersion: number) => {
+    async (diff: unknown, expectedVersion: number): Promise<number | null> => {
       setBusy(true);
 
       try {
@@ -195,14 +196,16 @@ export function RunesShell() {
 
         if (!call.ok) {
           setBanner(errorOf(call.data).message);
-          return;
+          return null;
         }
 
         const applied = call.data as { graph: { version: number } };
         flashDraftNotice(applied.graph.version);
         await reload();
+        return applied.graph.version;
       } catch {
         setBanner(NETWORK_ERROR);
+        return null;
       } finally {
         setBusy(false);
       }
@@ -311,6 +314,7 @@ export function RunesShell() {
     setCompiling(true);
     setCompileResult(null);
     setCompileError(null);
+    setActivation(null);
 
     let result: CompileResult | null = null;
     const domSnapshot = appRef.current === null ? [] : inspectDomTree(appRef.current);
@@ -347,7 +351,19 @@ export function RunesShell() {
     }
 
     if (autoApply && result.verification.ok) {
-      await applyDiff(result.diff, result.version);
+      const version = await applyDiff(result.diff, result.version);
+
+      if (version !== null) {
+        setActivation({ version, previousVersion: result.version });
+      }
+    }
+  };
+
+  const handleActivate = async (result: CompileResult) => {
+    const version = await applyDiff(result.diff, result.version);
+
+    if (version !== null) {
+      setActivation({ version, previousVersion: result.version });
     }
   };
 
@@ -365,6 +381,7 @@ export function RunesShell() {
         return;
       }
 
+      setActivation(null);
       await reload();
     } catch {
       setBanner(NETWORK_ERROR);
@@ -393,6 +410,7 @@ export function RunesShell() {
     }
 
     dispatchDraft({ type: "reset" });
+    setActivation(null);
     setCompileResult(null);
     setCompileError(null);
     setPinnedRecord(null);
@@ -416,14 +434,12 @@ export function RunesShell() {
         style={themeToCssVars(graph.theme)}
       >
         <Header
-          history={session.history}
           viewLabel={viewLabel}
           inspectMode={inspectMode}
           onToggleInspect={() => {
             setInspectMode((current) => !current);
             setHoverRune(null);
           }}
-          onRollback={handleRollback}
           onReset={handleReset}
           hostingMode={session.runtime.hostingMode}
           draftNotice={draftNotice}
@@ -482,15 +498,25 @@ export function RunesShell() {
 
         <RunesBar
           onCompile={handleCompile}
-          onActivate={(result) => void applyDiff(result.diff, result.version)}
+          onActivate={(result) => void handleActivate(result)}
           compiling={compiling}
           compileResult={compileResult}
           compileError={compileError}
           autoApply={autoApply}
           onToggleAutoApply={() => setAutoApply((current) => !current)}
           pinnedLabel={pinnedRecord === null ? pinnedRuneId : `evolve · ${pinnedRecord.label}`}
-          liveInference={session.runtime.liveInference}
+          hostingMode={session.runtime.hostingMode}
+          modelId={session.runtime.models.slm}
+          endpoint={session.runtime.endpoint}
           entityIds={graph.entities.map((entity) => entity.id)}
+          history={session.history}
+          currentVersion={graph.version}
+          records={session.records}
+          onRollback={(version) => void handleRollback(version)}
+          onReset={() => void handleReset()}
+          activation={activation}
+          lastLatencyMs={compileResult?.metrics?.latencyMs ?? null}
+          onTestConnection={() => void reload()}
         />
 
         {inspectMode && hoverRune !== null ? (

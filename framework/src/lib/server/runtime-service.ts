@@ -68,6 +68,7 @@ const RunActionRequestSchema = z.strictObject({
 export interface RuntimeInfo {
   liveInference: boolean;
   hostingMode: HostingMode;
+  endpoint: string;
   models: {
     slm: string;
     base: string;
@@ -195,6 +196,7 @@ function runtimeInfo(): RuntimeInfo {
   return {
     liveInference: config.liveAvailable,
     hostingMode: config.hostingMode,
+    endpoint: config.baseUrl,
     models: config.models,
   };
 }

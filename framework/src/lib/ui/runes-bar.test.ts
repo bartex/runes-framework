@@ -1,0 +1,181 @@
+import { describe, expect, it } from "vitest";
+import type { VersionSummary } from "@/lib/db/session-store";
+import type { StoredRecord } from "@/lib/runes/schema";
+import {
+  CONNECTION_DOT_COLORS,
+  connectionState,
+  effectiveCompileMode,
+  formatHistoryTime,
+  formatVoiceTime,
+  historyRows,
+  HOSTING_INFO,
+  rollbackImpact,
+  SHUTTLE_THREAD_COLORS,
+  shuttleStatus,
+  versionLabel,
+  VOICE_INITIAL,
+  voiceLevels,
+  voiceReducer,
+  type VoiceState,
+} from "./runes-bar";
+
+const history: VersionSummary[] = [
+  {
+    version: 1,
+    summary: "Seed graph",
+    createdAt: "2026-12-16T09:40:00.000Z",
+    entityIds: ["asset", "alarm"],
+  },
+  {
+    version: 2,
+    summary: "Work orders",
+    createdAt: "2026-12-16T10:42:00.000Z",
+    entityIds: ["asset", "alarm", "work_order"],
+  },
+  {
+    version: 3,
+    summary: "Rollback to v1",
+    createdAt: "2026-12-16T10:50:00.000Z",
+    entityIds: ["asset", "alarm"],
+  },
+];
+
+const records: StoredRecord[] = [
+  { id: "asset-t1", entityId: "asset", data: { name: "Turbine-T1" } },
+  { id: "work-1", entityId: "work_order", data: { title: "Inspect T1" } },
+  { id: "work-2", entityId: "work_order", data: { title: "Check C2" } },
+];
+
+describe("shuttle thread states", () => {
+  it("uses the approved thread colours", () => {
+    expect(SHUTTLE_THREAD_COLORS).toEqual({
+      idle: "#14532D",
+      working: "#7FAE92",
+      failed: "#C0262D",
+      success: "#18794A",
+    });
+  });
+
+  it("shows working while compiling or listening, then failed, then success, else idle", () => {
+    const idle = {
+      compiling: false,
+      recording: false,
+      transcribing: false,
+      failed: false,
+      activated: false,
+    };
+
+    expect(shuttleStatus(idle)).toBe("idle");
+    expect(shuttleStatus({ ...idle, compiling: true })).toBe("working");
+    expect(shuttleStatus({ ...idle, recording: true })).toBe("working");
+    expect(shuttleStatus({ ...idle, transcribing: true })).toBe("working");
+    expect(shuttleStatus({ ...idle, compiling: true, failed: true })).toBe("working");
+    expect(shuttleStatus({ ...idle, failed: true })).toBe("failed");
+    expect(shuttleStatus({ ...idle, activated: true })).toBe("success");
+    expect(shuttleStatus({ ...idle, activated: true, failed: true })).toBe("failed");
+  });
+});
+
+describe("how requests run and the connection", () => {
+  it("uses live mode only on a live hosting mode with the live switch on", () => {
+    expect(effectiveCompileMode("live", "fireworks")).toBe("live");
+    expect(effectiveCompileMode("live", "self-hosted")).toBe("live");
+    expect(effectiveCompileMode("instant", "fireworks")).toBe("preset");
+    expect(effectiveCompileMode("live", "offline-preset")).toBe("preset");
+    expect(effectiveCompileMode("instant", "offline-preset")).toBe("preset");
+  });
+
+  it("derives the status dot from the hosting mode and a failed request", () => {
+    expect(connectionState("fireworks", false)).toBe("connected");
+    expect(connectionState("self-hosted", false)).toBe("connected");
+    expect(connectionState("offline-preset", false)).toBe("demo");
+    expect(connectionState("fireworks", true)).toBe("failed");
+    expect(connectionState("offline-preset", true)).toBe("failed");
+    expect(CONNECTION_DOT_COLORS).toEqual({
+      connected: "#1F7A4D",
+      demo: "#8A5A00",
+      failed: "#B4232A",
+    });
+  });
+
+  it("names the three hosting modes the panel shows", () => {
+    expect(HOSTING_INFO.fireworks.label).toBe("Fireworks SMI");
+    expect(HOSTING_INFO["self-hosted"].label).toBe("Self-hosted SLM");
+    expect(HOSTING_INFO["offline-preset"].label).toBe("Offline demo mode");
+  });
+});
+
+describe("voice input state machine", () => {
+  const recording: VoiceState = { phase: "recording", seconds: 0, transcript: "" };
+
+  it("starts recording and counts seconds only while recording", () => {
+    const started = voiceReducer(VOICE_INITIAL, { type: "start" });
+
+    expect(started).toEqual(recording);
+    expect(voiceReducer(started, { type: "tick" }).seconds).toBe(1);
+    expect(voiceReducer(VOICE_INITIAL, { type: "tick" })).toEqual(VOICE_INITIAL);
+    expect(voiceReducer(started, { type: "start" })).toEqual(started);
+  });
+
+  it("stops into transcribing, then shows the transcript for review", () => {
+    const stopped = voiceReducer(
+      { phase: "recording", seconds: 7, transcript: "" },
+      { type: "stop" },
+    );
+    const reviewed = voiceReducer(stopped, { type: "transcribed", text: "Add a trend" });
+
+    expect(stopped.phase).toBe("transcribing");
+    expect(reviewed).toEqual({ phase: "review", seconds: 7, transcript: "Add a trend" });
+    expect(voiceReducer(stopped, { type: "tick" }).seconds).toBe(7);
+    expect(voiceReducer(recording, { type: "transcribed", text: "x" })).toEqual(recording);
+  });
+
+  it("cancels from any phase back to idle", () => {
+    const review: VoiceState = { phase: "review", seconds: 3, transcript: "hello" };
+
+    expect(voiceReducer(review, { type: "cancel" })).toEqual(VOICE_INITIAL);
+    expect(voiceReducer(recording, { type: "cancel" })).toEqual(VOICE_INITIAL);
+    expect(
+      voiceReducer({ phase: "transcribing", seconds: 2, transcript: "" }, { type: "cancel" }),
+    ).toEqual(VOICE_INITIAL);
+  });
+
+  it("formats the timer and keeps twelve level bars in range", () => {
+    expect(formatVoiceTime(0)).toBe("0:00");
+    expect(formatVoiceTime(7)).toBe("0:07");
+    expect(formatVoiceTime(75)).toBe("1:15");
+
+    const levels = voiceLevels(3);
+
+    expect(levels).toHaveLength(12);
+    expect(levels.every((level) => level >= 0.15 && level <= 1)).toBe(true);
+  });
+});
+
+describe("version history", () => {
+  it("lists versions newest first with current and seed marks", () => {
+    const rows = historyRows(history, 3);
+
+    expect(rows.map((row) => row.version)).toEqual([3, 2, 1]);
+    expect(rows[0]).toMatchObject({ isCurrent: true, isSeed: false });
+    expect(rows[1]).toMatchObject({ isCurrent: false, isSeed: false });
+    expect(rows[2]).toMatchObject({ isCurrent: false, isSeed: true });
+    expect(historyRows([], 1)).toEqual([]);
+  });
+
+  it("computes which records a rollback would remove", () => {
+    const toV1 = rollbackImpact(history, 1, records);
+    const toV2 = rollbackImpact(history, 2, records);
+
+    expect(toV1).toEqual({ version: 1, removedRecords: 2, removedEntities: ["work_order"] });
+    expect(toV2).toEqual({ version: 2, removedRecords: 0, removedEntities: [] });
+    expect(rollbackImpact(history, 9, records)).toBeNull();
+  });
+
+  it("labels versions and times for the sheet", () => {
+    expect(versionLabel(3, true)).toBe("v3 live");
+    expect(versionLabel(2, false)).toBe("v2");
+    expect(formatHistoryTime("not a date")).toBe("");
+    expect(formatHistoryTime("2026-12-16T10:42:00.000Z")).toMatch(/^\d{2}:\d{2}$/);
+  });
+});
