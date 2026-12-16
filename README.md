@@ -1,7 +1,7 @@
 # Runes
 
-**Change a running industrial app by describing the change. No code edits, no redeploy, no lost
-form state, one-click rollback.**
+**Change a running data-driven web app or dashboard by describing the change. No code edits, no
+redeploy, no lost form state, one-click rollback.**
 
 An operator watches a turbine temperature spike past its limit. They type _"add work orders linked
 to alarms, require a root cause before closing"_. Moments later the module is live: a new

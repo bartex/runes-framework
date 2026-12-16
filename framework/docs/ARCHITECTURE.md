@@ -3,6 +3,69 @@
 This document describes the runtime contract that the model, the verifier and the UI share. The
 source of truth is `src/lib/runes/schema.ts` (Zod) and `src/lib/runes/integrity.ts`.
 
+## How one change flows
+
+An operator types one sentence. Runes turns it into a new version of the app, or rejects it with a
+named reason. Nothing is written to the database until `verify()` passes.
+
+```mermaid
+flowchart TD
+    A["Operator types a change<br/><i>add work orders linked to alarms,<br/>require a root cause to close</i>"]
+    B["Browser collects context<br/>live DOM tree + pinned rune id + selected record"]
+    C["Server builds the snapshot<br/>inspect(graph) + metrics_live<br/>about 627 tokens"]
+    D["Runes-1 model<br/>returns one Atomic Graph Diff (JSON)"]
+    E{"verify()<br/>11 deterministic checks"}
+    F["Rejected<br/>named check, code and message<br/>graph and data untouched"]
+    G["Atomic apply in SQLite<br/>graph v1 becomes v2<br/>defaults backfilled in the same transaction"]
+    H["UI re-renders from the new graph<br/>open form drafts are kept"]
+    I["One-click rollback<br/>appends v3 equal to v1"]
+
+    A --> B --> C --> D --> E
+    E -- fail --> F
+    F -. fix the request .-> A
+    E -- pass --> G --> H
+    H -. operator changes their mind .-> I
+    I --> H
+```
+
+## Where each part runs
+
+```mermaid
+flowchart LR
+    subgraph Browser["Browser (Next.js client)"]
+        UI["RunesShell<br/>Header, SideNav, DashboardCanvas"]
+        Bar["RunesBar<br/>request, verify result, activate"]
+        DOM["DOM scanner<br/>[data-rune-id] nodes"]
+        Drafts["Draft reducer<br/>form state above the renderer"]
+    end
+
+    subgraph Server["Server (Next.js route handlers)"]
+        API["/api/compile, /api/graph/*,<br/>/api/records, /api/actions"]
+        Engine["Runes engine<br/>inspect, verify, apply, rollback"]
+        Guards["Guard engine<br/>enforced on every write"]
+        Router["Model router<br/>Fireworks or self-hosted"]
+    end
+
+    subgraph Store["SQLite (one file, WAL)"]
+        Sessions["sessions"]
+        Versions["graph_versions<br/>append-only"]
+        Records["records + telemetry<br/>scoped by session_id"]
+    end
+
+    Model["Runes-1<br/>Fireworks SMI or vLLM"]
+
+    Bar --> API
+    DOM --> API
+    UI --> API
+    API --> Engine
+    API --> Guards
+    API --> Router --> Model
+    Engine --> Versions
+    Guards --> Records
+    API --> Sessions
+    Drafts --> UI
+```
+
 ## Application Graph
 
 One JSON document per version describes the whole application:
