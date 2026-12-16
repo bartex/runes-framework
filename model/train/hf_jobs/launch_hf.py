@@ -118,6 +118,12 @@ def parse_args() -> argparse.Namespace:
         action="store_true",
         help="Submit HF Job in background and return immediately",
     )
+    parser.add_argument(
+        "-y",
+        "--yes",
+        action="store_true",
+        help="Skip the interactive confirmation prompt after printing cost and command",
+    )
     parser.add_argument("--epochs", type=int, default=TRAIN_EPOCHS)
     parser.add_argument("--micro-batch", type=int, default=MICRO_BATCH_SIZE)
     parser.add_argument("--max-steps", type=int, default=0)
@@ -578,7 +584,7 @@ def confirm_or_abort(prompt: str) -> None:
         raise SystemExit(0)
 
 
-def upload_dataset() -> int:
+def upload_dataset(args: argparse.Namespace) -> int:
     token = load_hf_token()
     if not token:
         raise SystemExit("No HF token found (run `hf auth login` or set HF_TOKEN)")
@@ -596,7 +602,8 @@ def upload_dataset() -> int:
     print(
         f"Upload plan: create private dataset repo {DATASET_REPO} if missing and upload {required} from {DATASET_OUT_DIR}"
     )
-    confirm_or_abort("This uploads the dataset to Hugging Face (free, no GPU job).")
+    if not args.yes:
+        confirm_or_abort("This uploads the dataset to Hugging Face (free, no GPU job).")
     from huggingface_hub import HfApi
 
     api = HfApi(token=token)
@@ -645,7 +652,8 @@ def submit_job(action: str, args: argparse.Namespace, plan: dict[str, Any]) -> i
     )
     print("Command:")
     print("  " + " ".join(command))
-    confirm_or_abort("This submits a billable GPU Job on Hugging Face Jobs.")
+    if not args.yes:
+        confirm_or_abort("This submits a billable GPU Job on Hugging Face Jobs.")
     env = os.environ.copy()
     env["HF_TOKEN"] = token
     completed = subprocess.run(command, env=env, check=False)
@@ -670,7 +678,7 @@ def main() -> int:
     if args.score:
         return score_results(args)
     if args.upload_dataset:
-        return upload_dataset()
+        return upload_dataset(args)
     plan = build_plan(args)
     print_plan(plan)
     if args.plan:

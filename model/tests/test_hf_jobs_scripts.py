@@ -495,6 +495,59 @@ class LaunchScriptTests(unittest.TestCase):
         )
         self.assertTrue(any(part.endswith("eval_bench_hf.py") for part in eval_sft_cmd))
 
+    def test_yes_flag_skips_confirmation(self) -> None:
+        default_args = parse_launch_args(["--smoke-sft", "--detach"])
+        self.assertFalse(default_args.yes)
+        accepted_args = parse_launch_args(["--smoke-sft", "--detach", "--yes"])
+        self.assertTrue(accepted_args.yes)
+        short_args = parse_launch_args(["--smoke-sft", "--detach", "-y"])
+        self.assertTrue(short_args.yes)
+        plan = {
+            "jobs": {
+                "job_smoke_sft": {
+                    "flavor": "h200",
+                    "usd_per_hour": 5.0,
+                    "timeout_hours": 0.33,
+                    "estimated_hours_range": [0.08, 0.16],
+                    "estimated_cost_usd_range": [0.4, 0.8],
+                    "max_cost_usd_at_timeout": 1.67,
+                }
+            }
+        }
+        with (
+            patch.object(launch_hf, "load_hf_token", return_value="test-token"),
+            patch.object(
+                launch_hf, "job_command", return_value=["hf", "jobs", "uv", "run"]
+            ),
+            patch.object(
+                launch_hf,
+                "confirm_or_abort",
+                side_effect=AssertionError("confirmation must be skipped"),
+            ),
+            patch.object(
+                launch_hf.subprocess,
+                "run",
+                return_value=types.SimpleNamespace(returncode=0),
+            ) as run_mock,
+        ):
+            code = launch_hf.submit_job("smoke-sft", accepted_args, plan)
+        self.assertEqual(code, 0)
+        run_mock.assert_called_once()
+        with (
+            patch.object(launch_hf, "load_hf_token", return_value="test-token"),
+            patch.object(
+                launch_hf, "job_command", return_value=["hf", "jobs", "uv", "run"]
+            ),
+            patch.object(launch_hf, "confirm_or_abort") as confirm_mock,
+            patch.object(
+                launch_hf.subprocess,
+                "run",
+                return_value=types.SimpleNamespace(returncode=0),
+            ),
+        ):
+            launch_hf.submit_job("smoke-sft", default_args, plan)
+        confirm_mock.assert_called_once()
+
     def test_build_plan_with_stubbed_dataset(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             out_dir = Path(tmp)
