@@ -127,10 +127,9 @@ portable `HF_PEFT_ADDON` that the same vLLM or SGLang server can load next to th
 
 ```bash
 cd framework
-cp .env.example .env      # optional: add FIREWORKS_API_KEY or RUNES_MODEL_BASE_URL
 npm install
 npm run dev               # http://localhost:3000
-npm test                  # 173 tests
+npm test                  # 178 tests
 ```
 
 Every visitor gets an isolated session with the Industrial Plant Ops preset. **Reset demo** in the
