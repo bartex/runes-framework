@@ -1756,17 +1756,21 @@ def generate_examples(seed: int = 42) -> list[dict[str, Any]]:
                 ctx = _group_context(dom, theme_mode, palette_index, topology)
                 ctx["graph"] = graph
                 ctx["records"] = records
+                summaries = _standard_metrics(ctx)
+                group_start = len(examples)
                 _t1_examples(examples, ctx)
                 _t2_examples(examples, ctx, rng)
                 _t3_examples(examples, ctx)
                 _t4_examples(examples, ctx)
                 _t5_examples(examples, ctx, rng)
                 _t6_examples(examples, ctx)
-                summaries = _standard_metrics(ctx)
-                group_start = len(examples)
                 for index in range(group_start, len(examples)):
                     if "metric_summaries" not in examples[index]:
                         examples[index]["metric_summaries"] = summaries
+                group_index = domain_index * 6 + theme_index * 3 + topology_index
+                fallback_offsets = {group_index % 18, (group_index + 7) % 18}
+                for offset in fallback_offsets:
+                    examples[group_start + offset]["metric_summaries"] = []
     return examples
 
 
@@ -2379,6 +2383,23 @@ def main() -> int:
                 "meta": {"domain": ex["domain"], "tier": ex["tier"]},
             }
         )
+
+    no_telemetry_rows = sum(
+        1
+        for row in verified_rows
+        if "metrics_live: no telemetry" in row["messages"][1]["content"]
+    )
+    no_telemetry_ratio = no_telemetry_rows / max(len(verified_rows), 1)
+    if not 0.01 <= no_telemetry_ratio <= 0.10:
+        raise ValueError(
+            f"metrics_live: no telemetry ratio {no_telemetry_ratio:.4f} "
+            f"({no_telemetry_rows}/{len(verified_rows)}) outside [0.01, 0.10]"
+        )
+    print(
+        f"Live metrics coverage: {len(verified_rows) - no_telemetry_rows}/{len(verified_rows)} "
+        f"({100.0 * (1.0 - no_telemetry_ratio):.2f}%) with telemetry, "
+        f"{no_telemetry_rows} ({100.0 * no_telemetry_ratio:.2f}%) no telemetry"
+    )
 
     rng = random.Random(42)
     rng.shuffle(verified_rows)

@@ -56,8 +56,11 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--target-modules", default=",".join(DEFAULT_TARGET_MODULES))
     parser.add_argument("--learning-rate", type=float, default=6e-5)
     parser.add_argument("--epochs", type=int, default=2)
+    parser.add_argument("--max-steps", type=int, default=0)
     parser.add_argument("--eff-batch-size", type=int, default=16)
-    parser.add_argument("--micro-batch-size", type=int, default=1)
+    parser.add_argument(
+        "--micro-batch", "--micro-batch-size", dest="micro_batch_size", type=int, default=2
+    )
     parser.add_argument("--max-length", type=int, default=4096)
     parser.add_argument("--warmup-ratio", type=float, default=0.05)
     parser.add_argument("--weight-decay", type=float, default=0.0)
@@ -335,6 +338,8 @@ def main() -> int:
 
     steps_per_epoch = math.ceil(len(train_examples) / args.eff_batch_size)
     total_steps = steps_per_epoch * args.epochs
+    if args.max_steps > 0:
+        total_steps = min(total_steps, args.max_steps)
     grad_accum = args.eff_batch_size // args.micro_batch_size
     warmup_steps = int(total_steps * args.warmup_ratio)
 
@@ -344,12 +349,14 @@ def main() -> int:
         shuffle=True,
         generator=torch.Generator().manual_seed(args.seed),
         collate_fn=make_collator(pad_token_id),
+        num_workers=0,
     )
     val_loader = DataLoader(
         TokenizedDataset(val_examples),
         batch_size=args.micro_batch_size,
         shuffle=False,
         collate_fn=make_collator(pad_token_id),
+        num_workers=0,
     )
 
     optimizer = torch.optim.AdamW(
@@ -383,6 +390,7 @@ def main() -> int:
             "target_modules": args.target_modules,
             "trainable_params": trainable_params,
             "epochs": args.epochs,
+            "max_steps": args.max_steps,
             "steps_per_epoch": steps_per_epoch,
             "total_steps": total_steps,
             "eff_batch_size": args.eff_batch_size,
@@ -401,7 +409,10 @@ def main() -> int:
     model.train()
     global_step = 0
     last_val_loss = None
+    stop_training = False
     for epoch in range(args.epochs):
+        if stop_training:
+            break
         epoch_loss = 0.0
         epoch_steps = 0
         optimizer.zero_grad(set_to_none=True)
@@ -452,7 +463,12 @@ def main() -> int:
                         "elapsed_s": round(time.time() - start_time, 1),
                     }
                 )
-        model.save_pretrained(out_dir)
+            if args.max_steps > 0 and global_step >= args.max_steps:
+                stop_training = True
+                break
+        model.save_pretrained(
+            out_dir, save_only_model=True, save_embedding_layers=False
+        )
         tokenizer.save_pretrained(out_dir)
         log_record(
             {
@@ -474,6 +490,7 @@ def main() -> int:
         "train_examples": len(train_examples),
         "val_examples": len(val_examples),
         "epochs": args.epochs,
+        "max_steps": args.max_steps,
         "total_steps": total_steps,
         "steps_per_epoch": steps_per_epoch,
         "eff_batch_size": args.eff_batch_size,

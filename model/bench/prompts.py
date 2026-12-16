@@ -121,7 +121,7 @@ def format_live_metric_line(
     asset_label: str,
     asset_count: int,
     unit: str | None = None,
-    threshold: float | int | None = None,
+    threshold: float | None = None,
     block_ids: list[str] | None = None,
 ) -> str:
     """Format one metrics_live line matching framework/src/lib/runes/live-metrics.ts byte-for-byte."""
@@ -184,6 +184,8 @@ def synthesize_live_metrics(
             latest = float(threshold) * (1.06 if idx == 0 else 0.88)
         else:
             latest = 42.0 + idx * 10.5
+        if unit == "%" and latest > 100.0:
+            latest = 100.0
 
         lines.append(
             format_live_metric_line(

@@ -30,8 +30,15 @@ TRAIN_FLAVOR = "h200"
 EVAL_FLAVOR = "h200"
 TRAIN_TIMEOUT = "5h"
 EVAL_TIMEOUT = "90m"
+SMOKE_TIMEOUT = "20m"
+SMOKE_STEPS = 5
 TRAIN_EPOCHS = 2
 EFF_BATCH_SIZE = 16
+MICRO_BATCH_SIZE = 2
+JOB_ENV = [
+    "PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True",
+    "HF_HOME=/tmp/hf",
+]
 MAX_LENGTH = 4096
 LR = 6e-5
 WARMUP_RATIO = 0.05
@@ -89,6 +96,11 @@ def parse_args() -> argparse.Namespace:
         help="Submit Job 0: base Muse Glimmer 30B on runes-bench",
     )
     mode.add_argument(
+        "--smoke-sft",
+        action="store_true",
+        help="Submit 5-step smoke SFT job on h200 (timeout 20m, ~$0.60)",
+    )
+    mode.add_argument(
         "--train-sft",
         action="store_true",
         help="Submit Job 1: LoRA rank 16 SFT on HF Jobs",
@@ -107,6 +119,8 @@ def parse_args() -> argparse.Namespace:
         help="Submit HF Job in background and return immediately",
     )
     parser.add_argument("--epochs", type=int, default=TRAIN_EPOCHS)
+    parser.add_argument("--micro-batch", type=int, default=MICRO_BATCH_SIZE)
+    parser.add_argument("--max-steps", type=int, default=0)
     parser.add_argument("--max-new-tokens", type=int, default=MAX_NEW_TOKENS)
     parser.add_argument(
         "--results-file", default="", help="Local raw_outputs.jsonl for --score"
@@ -114,6 +128,12 @@ def parse_args() -> argparse.Namespace:
     args = parser.parse_args()
     if args.epochs < 1:
         parser.error("--epochs must be >= 1")
+    if args.micro_batch < 1:
+        parser.error("--micro-batch must be >= 1")
+    if EFF_BATCH_SIZE % args.micro_batch != 0:
+        parser.error(f"--micro-batch must divide {EFF_BATCH_SIZE}")
+    if args.max_steps < 0:
+        parser.error("--max-steps must be >= 0")
     return args
 
 
@@ -298,6 +318,14 @@ def build_plan(args: argparse.Namespace) -> dict[str, Any]:
         eval_hours_high,
         eval_timeout_hours,
     )
+    job_smoke = job_block(
+        "runes-sft-smoke",
+        TRAIN_FLAVOR,
+        train_price,
+        0.08,
+        0.16,
+        20.0 / 60.0,
+    )
     low_total = round(
         job0["estimated_cost_usd_range"][0]
         + job1["estimated_cost_usd_range"][0]
@@ -342,7 +370,10 @@ def build_plan(args: argparse.Namespace) -> dict[str, Any]:
             "target_modules": TARGET_MODULES,
             "epochs": args.epochs,
             "eff_batch_size": EFF_BATCH_SIZE,
-            "micro_batch_size": 1,
+            "micro_batch_size": args.micro_batch,
+            "grad_accum": EFF_BATCH_SIZE // args.micro_batch,
+            "max_steps": args.max_steps,
+            "dataloader_num_workers": 0,
             "learning_rate": LR,
             "warmup_ratio": WARMUP_RATIO,
             "max_length": MAX_LENGTH,
@@ -358,6 +389,7 @@ def build_plan(args: argparse.Namespace) -> dict[str, Any]:
             },
         },
         "jobs": {
+            "job_smoke_sft": job_smoke,
             "job_0_eval_base": job0,
             "job_1_train_sft": job1,
             "job_2_eval_sft": job2,
@@ -411,6 +443,8 @@ def job_command(action: str, args: argparse.Namespace) -> list[str]:
     ]
     for dep in JOB_DEPS:
         base.extend(["--with", dep])
+    for env_pair in JOB_ENV:
+        base.extend(["-e", env_pair])
     if args.detach:
         base.append("--detach")
 
@@ -444,15 +478,20 @@ def job_command(action: str, args: argparse.Namespace) -> list[str]:
         )
         return base
 
-    if action == "train-sft":
+    if action in ("train-sft", "smoke-sft"):
+        is_smoke = action == "smoke-sft"
+        timeout = SMOKE_TIMEOUT if is_smoke else TRAIN_TIMEOUT
+        name = "runes-sft-smoke" if is_smoke else "runes-sft-v1"
+        epochs = 1 if is_smoke else args.epochs
+        max_steps = SMOKE_STEPS if is_smoke else args.max_steps
         base.extend(
             [
                 "--flavor",
                 TRAIN_FLAVOR,
                 "--timeout",
-                TRAIN_TIMEOUT,
+                timeout,
                 "--name",
-                "runes-sft-v1",
+                name,
                 str(SCRIPT_DIR / "train_sft_hf.py"),
                 "--base-model",
                 BASE_MODEL,
@@ -475,15 +514,28 @@ def job_command(action: str, args: argparse.Namespace) -> list[str]:
                 "--learning-rate",
                 str(LR),
                 "--epochs",
-                str(args.epochs),
+                str(epochs),
                 "--eff-batch-size",
                 str(EFF_BATCH_SIZE),
+                "--micro-batch",
+                str(args.micro_batch),
                 "--max-length",
                 str(MAX_LENGTH),
                 "--warmup-ratio",
                 str(WARMUP_RATIO),
             ]
         )
+        if max_steps > 0:
+            base.extend(["--max-steps", str(max_steps)])
+        if is_smoke:
+            base.extend(
+                [
+                    "--val-samples",
+                    "2",
+                    "--output-subdir",
+                    "smoke",
+                ]
+            )
         return base
 
     if action == "eval-sft":
@@ -574,6 +626,7 @@ def submit_job(action: str, args: argparse.Namespace, plan: dict[str, Any]) -> i
     command = job_command(action, args)
     job_key = {
         "eval-base": "job_0_eval_base",
+        "smoke-sft": "job_smoke_sft",
         "train-sft": "job_1_train_sft",
         "eval-sft": "job_2_eval_sft",
     }[action]
@@ -624,6 +677,8 @@ def main() -> int:
         return 0
     if args.eval_base:
         return submit_job("eval-base", args, plan)
+    if args.smoke_sft:
+        return submit_job("smoke-sft", args, plan)
     if args.train_sft:
         return submit_job("train-sft", args, plan)
     if args.eval_sft:
