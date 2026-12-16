@@ -1,3 +1,4 @@
+import systemPromptData from "./system-prompt.json";
 import type { CompileContext } from "./types";
 
 const REQUEST_TIMEOUT_MS = 25_000;
@@ -7,6 +8,7 @@ const DEFAULT_SLM_MODEL = "accounts/fireworks/models/muse-glimmer-30b";
 const DEFAULT_BASE_MODEL = "accounts/fireworks/models/muse-glimmer-30b";
 const DEFAULT_FRONTIER_MODEL = "accounts/fireworks/models/deepseek-v3p1";
 const FIREWORKS_HOST_SUFFIX = "fireworks.ai";
+const SECURE_PROTOCOL = "https:";
 
 export type HostingMode = "fireworks" | "self-hosted" | "offline-preset";
 
@@ -32,14 +34,24 @@ function blankToNull(value: string | undefined): string | null {
   return trimmed === "" ? null : trimmed;
 }
 
+export function normalizeBaseUrl(baseUrl: string): string {
+  return baseUrl.replace(/\/+$/, "");
+}
+
 export function isFireworksEndpoint(baseUrl: string): boolean {
-  let host: string;
+  let url: URL;
 
   try {
-    host = new URL(baseUrl).hostname.toLowerCase();
+    url = new URL(baseUrl);
   } catch {
     return false;
   }
+
+  if (url.protocol !== SECURE_PROTOCOL) {
+    return false;
+  }
+
+  const host = url.hostname.toLowerCase().replace(/\.$/, "");
 
   return host === FIREWORKS_HOST_SUFFIX || host.endsWith(`.${FIREWORKS_HOST_SUFFIX}`);
 }
@@ -56,11 +68,26 @@ function resolveHostingMode(baseUrl: string, apiKey: string | null): HostingMode
   return "fireworks";
 }
 
+function resolveApiKey(
+  env: Record<string, string | undefined>,
+  fireworksEndpoint: boolean,
+): string | null {
+  const runesKey = blankToNull(env.RUNES_MODEL_API_KEY);
+
+  if (!fireworksEndpoint) {
+    return runesKey;
+  }
+
+  return blankToNull(env.FIREWORKS_API_KEY) ?? runesKey;
+}
+
 export function resolveModelRouterConfig(
   env: Record<string, string | undefined>,
 ): ModelRouterConfig {
-  const apiKey = blankToNull(env.FIREWORKS_API_KEY) ?? blankToNull(env.RUNES_MODEL_API_KEY);
-  const baseUrl = blankToNull(env.RUNES_MODEL_BASE_URL) ?? DEFAULT_BASE_URL;
+  const rawBaseUrl = blankToNull(env.RUNES_MODEL_BASE_URL) ?? DEFAULT_BASE_URL;
+  const baseUrl = normalizeBaseUrl(rawBaseUrl);
+  const fireworksEndpoint = isFireworksEndpoint(baseUrl);
+  const apiKey = resolveApiKey(env, fireworksEndpoint);
   const hostingMode = resolveHostingMode(baseUrl, apiKey);
 
   return {
@@ -77,17 +104,7 @@ export function resolveModelRouterConfig(
 }
 
 export function buildSystemPrompt(): string {
-  return [
-    "You compile natural language into an Atomic Graph Diff for the Runes runtime.",
-    "Allowed ops: add_entity, add_field, add_relation, add_action, add_guard, add_dashboard_block, update_dashboard_block, remove_dashboard_block, update_theme, update_navigation, update_surface.",
-    "Allowed guard types: require_non_empty, forbid_when, numeric_compare. There is no require_field guard.",
-    "Dashboard blocks live on a 12-column grid; every position must fit and must not overlap existing blocks. The canvas map in the snapshot shows free space.",
-    "Surface targets must be registered rune ids: shell_sidebar, shell_header, nav_<id>, block_<id>, action_<id>.",
-    "Theme text and textMuted must keep readable contrast on background and surface.",
-    "When live_dom_tree is present it lists the rendered DOM rune nodes with screen geometry, which is the truth about what the user sees now.",
-    "metrics_live lists every telemetry metric with its latest value, asset, threshold state and the blocks that show it; when the request does not name a metric, pick the one that fits from this list.",
-    "Return ONLY a clean JSON object with summary and ops. No markdown fences, no commentary.",
-  ].join(" ");
+  return systemPromptData.systemPrompt;
 }
 
 export function buildUserMessage(
@@ -262,12 +279,7 @@ function classifyFetchError(error: unknown, clientSignal: AbortSignal | undefine
   return new ModelUnreachableError("network", "The model endpoint could not be reached");
 }
 
-const QWEN3_MARKER = "qwen3";
 const LOW_REASONING_MARKERS = ["muse-glimmer"];
-
-export function isQwen3Model(modelId: string): boolean {
-  return modelId.toLowerCase().includes(QWEN3_MARKER);
-}
 
 export function prefersLowReasoning(modelId: string): boolean {
   const lowered = modelId.toLowerCase();
@@ -289,10 +301,6 @@ export function buildChatRequestBody(
     temperature: 0.2,
     max_tokens: 2048,
   };
-
-  if (isQwen3Model(modelId)) {
-    body.chat_template_kwargs = { enable_thinking: false };
-  }
 
   if (prefersLowReasoning(modelId)) {
     body.reasoning_effort = "low";

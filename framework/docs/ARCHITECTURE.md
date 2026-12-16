@@ -43,8 +43,15 @@ Ops are checked and applied in order on a copy of the graph, so `add_relation` b
 ## verify()
 
 `verify(graph, diff, records?, metrics?)` is deterministic and in-process. It returns
-`{ ok, checks, errors, warnings }`. Each error carries the check name, a code, a message, a path and
-the op index. There are 11 named checks:
+`{ ok, checks, errors, warnings }`. Each error carries the check name, a code and a message. Where it
+comes from decides the rest:
+
+- an error raised while checking one op also carries `opIndex` and a path such as `ops[2].block`,
+- an error from the final whole-graph pass (for example a block overlap after all moves) carries a
+  graph path such as `dashboardBlocks[1]` and no `opIndex`,
+- a schema error carries the path inside the diff, and a `reversible` error carries neither.
+
+There are 11 named checks:
 
 | Check                   | Guarantees                                                                         |
 | ----------------------- | ---------------------------------------------------------------------------------- |
@@ -61,7 +68,8 @@ the op index. There are 11 named checks:
 | `reversible`            | No existing field, relation or action is dropped or retyped                        |
 
 Layout is checked on the final state of the transaction, so swapping two blocks in one diff passes
-while a move into an occupied cell fails.
+while a move into an occupied cell fails. That failure is reported with `path: "dashboardBlocks[i]"`
+of the block that collides, not with the index of the op that moved it.
 
 ## DOM Surface Registry
 
@@ -84,8 +92,8 @@ The model receives, as one JSON user message:
 - `live_dom_tree`: when the browser sent it,
 - `request`: the operator's words.
 
-Model options per family: `reasoning_effort: "low"` for Muse Glimmer, `chat_template_kwargs:
-{ enable_thinking: false }` for Qwen3. `<think>` blocks are stripped before JSON parsing.
+Muse Glimmer is called with `reasoning_effort: "low"`, so it answers with the diff directly.
+`<think>` blocks are stripped before JSON parsing.
 
 ## Backend Guard Engine
 
@@ -121,11 +129,19 @@ with a 5 second busy timeout.
 
 `RUNES_MODEL_BASE_URL` decides the hosting mode:
 
-| Mode             | When                          | Live compile                                                  |
-| ---------------- | ----------------------------- | ------------------------------------------------------------- |
-| `fireworks`      | Fireworks host and an API key | Yes                                                           |
-| `self-hosted`    | Any other host                | Yes, no key needed; `Authorization` sent only if a key is set |
-| `offline-preset` | Fireworks host without a key  | No, four labelled demo presets                                |
+| Mode             | When                                  | Live compile                                                  |
+| ---------------- | ------------------------------------- | ------------------------------------------------------------- |
+| `fireworks`      | `https` Fireworks host and an API key | Yes                                                           |
+| `self-hosted`    | Any other base URL                    | Yes, no key needed; `Authorization` sent only if a key is set |
+| `offline-preset` | `https` Fireworks host without a key  | No, four labelled demo presets                                |
+
+Key rules, enforced in `resolveModelRouterConfig`:
+
+- `FIREWORKS_API_KEY` is read only when the base URL is an `https` Fireworks host. A self-hosted
+  endpoint never receives it, even when it is set.
+- A self-hosted endpoint uses `RUNES_MODEL_API_KEY` if one is set, and no key otherwise.
+- A Fireworks host over plain `http` counts as self-hosted, so a key never travels in clear text.
+- Trailing slashes are stripped from the base URL; a trailing dot on the host is accepted.
 
 Live compiles are rate limited per session (20 per 10 minutes, 2 concurrent) plus a global cap,
 answer 429 with `Retry-After`, time out after 25 seconds and never forward the provider's raw error

@@ -13,7 +13,7 @@ One click takes it all back.
 
 Runes keeps the whole application in a versioned **Application Graph**: entities, relations,
 actions with backend guards, dashboard blocks on a 12-column canvas, theme, navigation and every
-registered DOM surface. A small System-1 model never writes source code. It emits one **Atomic
+registered DOM surface. The Runes model never writes source code. It emits one **Atomic
 Graph Diff**. A deterministic verifier decides whether that diff is safe. The runtime activates it
 as the next graph version.
 
@@ -21,11 +21,11 @@ as the next graph version.
   Live DOM tree + 12-col canvas + live telemetry
                     │
                     ▼
-              inspect(graph)             compact snapshot, ~300-600 tokens
-                    │
+              inspect(graph)             compact snapshot, ~627 tokens
+                    │                    (measured on v1, ~2.5 KB)
                     ▼
-     Runes System-1 model                 Muse Glimmer 30B on Fireworks SMI,
-     (one JSON Atomic Graph Diff)         or Qwen3-4B self-hosted
+     Runes model                          Muse Glimmer 30B + Runes LoRA,
+     (one JSON Atomic Graph Diff)         on Fireworks SMI or self-hosted vLLM
                     │
                     ▼
             runes.verify()                deterministic, in-process, no model in the loop
@@ -98,16 +98,30 @@ sent to the model next to the graph snapshot.
 
 ## Dual hosting
 
-|               | Fireworks cloud (default)                            | Self-hosted edge                                                |
-| ------------- | ---------------------------------------------------- | --------------------------------------------------------------- |
-| Model         | Muse Glimmer 30B, Runes LoRA on Fireworks Serverless | Same weights as GGUF, or Qwen3-4B                               |
-| Serving       | Fireworks SMI, no idle GPU cost                      | vLLM, Ollama, llama.cpp or MLX on one GPU or a Mac              |
-| Config        | `FIREWORKS_API_KEY`                                  | `RUNES_MODEL_BASE_URL=http://localhost:8000/v1`, **no API key** |
-| Header status | Fireworks SMI                                        | Self-hosted SLM                                                 |
+|               | Fireworks cloud (default)               | Self-hosted edge                                                |
+| ------------- | --------------------------------------- | --------------------------------------------------------------- |
+| Model         | Muse Glimmer 30B + Runes LoRA (rank 16) | Muse Glimmer 30B + the same PEFT LoRA adapter                   |
+| Serving       | Fireworks SMI, no idle GPU cost         | vLLM with `--enable-lora`, or SGLang                            |
+| Config        | `FIREWORKS_API_KEY`                     | `RUNES_MODEL_BASE_URL=http://localhost:8000/v1`, **no API key** |
+| Header status | Fireworks SMI                           | Self-hosted SLM                                                 |
 
-Without a key on the default endpoint the app runs in a clearly labelled offline demo mode with
-four presets. Weights and the self-hosting guide: [`model/README.md`](model/README.md) and Hugging
-Face [`bartdarebel`](https://huggingface.co/bartdarebel).
+`FIREWORKS_API_KEY` is only ever sent to an `https` Fireworks host. A self-hosted endpoint never
+receives it. Without a key on the default endpoint the app runs in a clearly labelled offline demo
+mode with four presets. The training and serving guide lives in [`model/README.md`](model/README.md).
+
+## Why LoRA rank 16
+
+The model has to learn a narrow, strict output, not new knowledge:
+
+- 11 JSON op shapes with strict keys, three guard types and five block configs,
+- placement on a 12-column grid with no overlaps,
+- addressing only rune ids that exist in the snapshot.
+
+Muse Glimmer 30B already reads and writes JSON well. Rank 16 is enough to teach the fast,
+direct behaviour (one diff, no commentary) from about 350 training examples without
+overfitting them, so it keeps the base model's ability to pick the right data in Data Discovery
+requests it has not seen. It stays well inside the SMI limit of rank 64 and ships as a small,
+portable `HF_PEFT_ADDON` that the same vLLM or SGLang server can load next to the base weights.
 
 ## Run it
 
@@ -146,8 +160,8 @@ measurement.
 
 ## Material limitations
 
-- **Live inference has not been exercised against a real model yet.** The router, the Qwen3 and
-  Muse Glimmer request options and every failure path are covered by tests with a mocked endpoint.
+- **Live inference has not been exercised against a real model yet.** The router, the Muse Glimmer
+  request options and every failure path are covered by tests with a mocked endpoint.
   All demo screenshots so far come from the offline presets.
 - **The fine-tuned model is not trained yet.** The benchmark table above is empty on purpose.
 - The graph contract is the boundary. Runes cannot add arbitrary React components, custom code or

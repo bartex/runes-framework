@@ -125,7 +125,7 @@ describe("compile without a model key", () => {
 describe("compile against a self-hosted model", () => {
   it("runs live without any API key and sends no Authorization header", async () => {
     process.env.RUNES_MODEL_BASE_URL = "http://localhost:8000/v1";
-    process.env.RUNES_SLM_MODEL = "Qwen/Qwen3-4B";
+    process.env.RUNES_SLM_MODEL = "runes-slm";
 
     const fetchMock = vi.fn(async () =>
       Response.json({
@@ -138,7 +138,7 @@ describe("compile against a self-hosted model", () => {
     const result = unwrap(await compileDiff(database, SESSION, request()));
 
     expect(result.mode).toBe("live");
-    expect(result.modelId).toBe("Qwen/Qwen3-4B");
+    expect(result.modelId).toBe("runes-slm");
 
     const [url, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit];
     const headers = init.headers as Record<string, string>;
@@ -146,7 +146,7 @@ describe("compile against a self-hosted model", () => {
 
     expect(url).toBe("http://localhost:8000/v1/chat/completions");
     expect(headers.authorization).toBeUndefined();
-    expect(sent.chat_template_kwargs).toEqual({ enable_thinking: false });
+    expect(sent.chat_template_kwargs).toBeUndefined();
   });
 });
 

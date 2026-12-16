@@ -12,7 +12,8 @@
     "test:watch": "vitest",
     "format": "prettier --write .",
     "format:check": "prettier --check .",
-    "verify:cli": "tsx scripts/verify-cli.ts"
+    "verify:cli": "tsx scripts/verify-cli.ts",
+    "dump:parity": "tsx scripts/dump-parity.ts"
   },
   "dependencies": {
     "better-sqlite3": "^13.2.0",
