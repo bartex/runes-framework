@@ -123,7 +123,9 @@ export function voiceReducer(state: VoiceState, event: VoiceEvent): VoiceState {
       return { ...state, phase: "transcribing" };
     }
     case "transcribed": {
-      if (state.phase !== "transcribing") {
+      const listening = state.phase === "recording" || state.phase === "transcribing";
+
+      if (!listening) {
         return state;
       }
 
@@ -269,4 +271,18 @@ export function panelReducer(state: PanelState, event: PanelEvent): PanelState {
 
 export function canGoBack(state: PanelState): boolean {
   return state.origin === "more" && state.sheet !== "none";
+}
+
+export function redactEndpoint(endpoint: string): string {
+  let url: URL;
+
+  try {
+    url = new URL(endpoint);
+  } catch {
+    return endpoint;
+  }
+
+  const path = url.pathname === "/" ? "" : url.pathname;
+
+  return `${url.origin}${path}`;
 }

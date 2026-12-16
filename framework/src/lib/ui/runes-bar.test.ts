@@ -12,6 +12,7 @@ import {
   HOSTING_INFO,
   PANEL_INITIAL,
   panelReducer,
+  redactEndpoint,
   rollbackImpact,
   SHUTTLE_THREAD_COLORS,
   shuttleStatus,
@@ -130,7 +131,12 @@ describe("voice input state machine", () => {
     expect(stopped.phase).toBe("transcribing");
     expect(reviewed).toEqual({ phase: "review", seconds: 7, transcript: "Add a trend" });
     expect(voiceReducer(stopped, { type: "tick" }).seconds).toBe(7);
-    expect(voiceReducer(recording, { type: "transcribed", text: "x" })).toEqual(recording);
+    expect(voiceReducer(recording, { type: "transcribed", text: "x" })).toEqual({
+      phase: "review",
+      seconds: 0,
+      transcript: "x",
+    });
+    expect(voiceReducer(VOICE_INITIAL, { type: "transcribed", text: "x" })).toEqual(VOICE_INITIAL);
   });
 
   it("cancels from any phase back to idle", () => {
@@ -223,5 +229,15 @@ describe("sheet back to More", () => {
     );
     expect(panelReducer(fromMore, { type: "dismiss" })).toEqual(PANEL_INITIAL);
     expect(panelReducer(fromMore, { type: "close-more" })).toEqual(fromMore);
+  });
+});
+
+describe("endpoint redaction", () => {
+  it("drops userinfo, query and hash from the endpoint shown in the panel", () => {
+    expect(redactEndpoint("https://user:secret@models.example.com/v1?key=abc#x")).toBe(
+      "https://models.example.com/v1",
+    );
+    expect(redactEndpoint("http://localhost:8000")).toBe("http://localhost:8000");
+    expect(redactEndpoint("not a url")).toBe("not a url");
   });
 });

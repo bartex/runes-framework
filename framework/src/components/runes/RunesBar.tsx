@@ -249,7 +249,10 @@ export function RunesBar({
     (preset) => missingPresetEntities(preset, entityIds).length === 0,
   );
   const voiceBusy = voice.phase === "recording" || voice.phase === "transcribing";
-  const canRun = prompt.trim().length > 0 && !compiling && !voiceBusy;
+  const offline = hostingMode === "offline-preset";
+  const needsPreset = effectiveCompileMode(runMode, hostingMode) === "preset";
+  const missingPreset = needsPreset && presetId === undefined;
+  const canRun = prompt.trim().length > 0 && !compiling && !voiceBusy && !missingPreset;
 
   const runCompile = useCallback(
     (text: string, preset: string | undefined, forcedMode?: CompileModeView) => {
@@ -280,8 +283,13 @@ export function RunesBar({
   const cancelVoice = useCallback(() => {
     const recognizer = recognizerRef.current;
     recognizerRef.current = null;
+    transcriptRef.current = "";
 
     if (recognizer !== null) {
+      recognizer.onresult = null;
+      recognizer.onend = null;
+      recognizer.onerror = null;
+
       try {
         recognizer.abort();
       } catch {
@@ -358,6 +366,32 @@ export function RunesBar({
     };
   }, [voice.phase]);
 
+  function closeOverlays() {
+    setDrawerOpen(false);
+    dispatchPanel({ type: "dismiss" });
+  }
+
+  function openPanel(sheet: "history" | "connection", source: "bar" | "more") {
+    setDrawerOpen(false);
+    dispatchPanel({ type: "open", sheet, source });
+  }
+
+  function rollbackFromBanner(version: number) {
+    const impact = rollbackImpact(history, version, records);
+
+    if (impact === null) {
+      return;
+    }
+
+    if (impact.removedRecords === 0) {
+      onRollback(version);
+      return;
+    }
+
+    openPanel("history", "bar");
+    setPendingRollback(impact);
+  }
+
   function closeSheet() {
     dispatchPanel({ type: "close" });
     setPendingRollback(null);
@@ -365,44 +399,53 @@ export function RunesBar({
 
   function startVoice() {
     setVoiceNotice(null);
-    dispatchPanel({ type: "dismiss" });
+    closeOverlays();
     const recognizer = createSpeechRecognizer();
+
+    if (recognizer === null) {
+      setVoiceNotice(
+        "Voice input needs a browser with speech recognition. Type the request instead.",
+      );
+      return;
+    }
+
     recognizerRef.current = recognizer;
     transcriptRef.current = "";
 
-    if (recognizer !== null) {
-      recognizer.onresult = (event) => {
-        transcriptRef.current = readTranscript(event);
-      };
-      recognizer.onerror = () => {
-        transcriptRef.current = "";
-      };
-      recognizer.onend = () => {
-        const text = transcriptRef.current.trim();
-        transcriptRef.current = "";
-        recognizerRef.current = null;
+    recognizer.onresult = (event) => {
+      transcriptRef.current = readTranscript(event);
+    };
+    recognizer.onerror = () => {
+      transcriptRef.current = "";
+    };
+    recognizer.onend = () => {
+      const text = transcriptRef.current.trim();
+      transcriptRef.current = "";
+      recognizerRef.current = null;
 
-        if (text.length === 0) {
-          dispatchVoice({ type: "cancel" });
-          setVoiceNotice("Voice input could not capture speech. Type the request instead.");
-          return;
-        }
-
-        dispatchVoice({ type: "transcribed", text });
-        setPrompt((current) => {
-          const existing = current.trim();
-
-          return existing.length > 0 ? `${existing} ${text}` : text;
-        });
-        setPresetId(undefined);
-        inputRef.current?.focus();
-      };
-
-      try {
-        recognizer.start();
-      } catch {
-        recognizerRef.current = null;
+      if (text.length === 0) {
+        dispatchVoice({ type: "cancel" });
+        setVoiceNotice("Voice input could not capture speech. Type the request instead.");
+        return;
       }
+
+      dispatchVoice({ type: "stop" });
+      dispatchVoice({ type: "transcribed", text });
+      setPrompt((current) => {
+        const existing = current.trim();
+
+        return existing.length > 0 ? `${existing} ${text}` : text;
+      });
+      setPresetId(undefined);
+      inputRef.current?.focus();
+    };
+
+    try {
+      recognizer.start();
+    } catch {
+      recognizerRef.current = null;
+      setVoiceNotice("Voice input could not start. Type the request instead.");
+      return;
     }
 
     dispatchVoice({ type: "start" });
@@ -677,7 +720,7 @@ export function RunesBar({
                 <button
                   type="button"
                   className="btn btn--ghost btn--sm"
-                  onClick={() => onRollback(activation.previousVersion)}
+                  onClick={() => rollbackFromBanner(activation.previousVersion)}
                 >
                   <RotateCcw size={12} /> Roll back to v{activation.previousVersion}
                 </button>
@@ -885,10 +928,12 @@ export function RunesBar({
                       <button
                         key={mode}
                         type="button"
-                        aria-pressed={runMode === mode}
+                        aria-pressed={offline ? mode === "instant" : runMode === mode}
+                        disabled={offline && mode === "live"}
+                        title={offline && mode === "live" ? "No model is connected" : undefined}
                         className={[
-                          "h-6 rounded-full px-2.5 text-[11px] font-semibold",
-                          runMode === mode
+                          "h-6 rounded-full px-2.5 text-[11px] font-semibold disabled:cursor-not-allowed disabled:text-[var(--brand-muted)]",
+                          (offline ? mode === "instant" : runMode === mode)
                             ? "bg-[var(--brand-deep)] text-white"
                             : "text-[var(--brand-ink)]",
                         ].join(" ")}
@@ -934,7 +979,7 @@ export function RunesBar({
               <button
                 type="button"
                 className="flex items-center justify-between gap-3 rounded-[7px] px-1.5 py-1.5 text-left hover:bg-[var(--brand-hover)]"
-                onClick={() => dispatchPanel({ type: "open", sheet: "connection", source: "more" })}
+                onClick={() => openPanel("connection", "more")}
               >
                 <span>
                   <span className="block text-[13px] font-semibold">Connection</span>
@@ -966,7 +1011,7 @@ export function RunesBar({
               <button
                 type="button"
                 className="flex items-center justify-between gap-3 rounded-[7px] px-1.5 py-1.5 text-left hover:bg-[var(--brand-hover)]"
-                onClick={() => dispatchPanel({ type: "open", sheet: "history", source: "more" })}
+                onClick={() => openPanel("history", "more")}
               >
                 <span>
                   <span className="block text-[13px] font-semibold">Version history</span>
@@ -1074,7 +1119,7 @@ export function RunesBar({
                 return;
               }
 
-              dispatchPanel({ type: "open", sheet: "history", source: "bar" });
+              openPanel("history", "bar");
             }}
           >
             <span className="dot" style={{ background: "var(--brand-ok)" }} />v{currentVersion} live
@@ -1142,7 +1187,11 @@ export function RunesBar({
                   type="text"
                   value={prompt}
                   aria-label="Describe the change"
-                  placeholder="Describe a change to this app"
+                  placeholder={
+                    needsPreset
+                      ? "Pick an idea to run an instant preset"
+                      : "Describe a change to this app"
+                  }
                   disabled={compiling}
                   className="min-w-0 flex-1 bg-transparent text-[13px] text-[var(--brand-ink)] outline-none placeholder:text-[var(--brand-muted)]"
                   onFocus={() => setFocused(true)}
@@ -1157,6 +1206,10 @@ export function RunesBar({
                   }}
                   onKeyDown={(event) => {
                     if (event.key !== "Enter") {
+                      return;
+                    }
+
+                    if (event.nativeEvent.isComposing) {
                       return;
                     }
 
@@ -1217,6 +1270,7 @@ export function RunesBar({
               moreOpen ? "bg-[var(--brand-hover)]" : "",
             ].join(" ")}
             onClick={() => {
+              setDrawerOpen(false);
               dispatchPanel({ type: "toggle-more" });
               setResetConfirm(false);
               setPendingRollback(null);

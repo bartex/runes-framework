@@ -15,6 +15,7 @@ import {
 } from "@/lib/db/session-store";
 import { industrialPlantPreset } from "@/lib/presets/industrial-plant";
 import { resolveModelRouterConfig, type HostingMode } from "@/lib/compile/model-router";
+import { redactEndpoint } from "@/lib/ui/runes-bar";
 import {
   apply,
   evaluateWriteGuards,
@@ -167,7 +168,7 @@ function runtimeInfo(): RuntimeInfo {
   return {
     liveInference: config.liveAvailable,
     hostingMode: config.hostingMode,
-    endpoint: config.baseUrl,
+    endpoint: redactEndpoint(config.baseUrl),
     models: config.models,
   };
 }
