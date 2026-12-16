@@ -23,7 +23,7 @@ if str(MODEL_ROOT) not in sys.path:
     sys.path.insert(0, str(MODEL_ROOT))
 
 from bench.prompts import SYSTEM_PROMPT, format_user_prompt
-from bench.verify_bridge import verify_and_apply
+from bench.verify_bridge import verify_and_apply_batch
 
 LIGHT_THEME = {
     "background": "#f2f2f3",
@@ -233,256 +233,312 @@ def generate_examples(seed: int = 42) -> list[dict[str, Any]]:
             graph, records = _make_base_graph(dom, theme_mode)
             accents = LIGHT_ACCENTS if theme_mode == "light" else DARK_ACCENTS
 
-            # 1. T1: Add third metric timeseries with threshold below canvas
-            examples.append({
-                "domain": dom["id"],
-                "tier": "T1",
-                "graph": graph,
-                "metrics": dom["metrics"],
-                "records": records,
-                "request": f"Add a full-width {m2} timeseries chart (unit '{units[m2]}', threshold {thresholds[m2]}) below the current canvas without overlapping.",
-                "diff": {
-                    "summary": f"Add full-width {m2} timeseries chart at y=8",
-                    "ops": [
-                        {
-                            "op": "add_dashboard_block",
-                            "block": {
-                                "id": f"{m2}_chart",
-                                "type": "timeseries",
-                                "title": m2.replace("_", " ").title(),
-                                "metricKey": m2,
-                                "position": {"x": 0, "y": 8, "w": 12, "h": 4},
-                                "config": {"unit": units[m2], "threshold": thresholds[m2]},
-                            },
-                        }
-                    ],
-                },
-            })
+            # 1. T1: Add third metric timeseries with threshold below canvas (3 phrasing variants)
+            diff_m2 = {
+                "summary": f"Add full-width {m2} timeseries chart at y=8",
+                "ops": [
+                    {
+                        "op": "add_dashboard_block",
+                        "block": {
+                            "id": f"{m2}_chart",
+                            "type": "timeseries",
+                            "title": m2.replace("_", " ").title(),
+                            "metricKey": m2,
+                            "position": {"x": 0, "y": 8, "w": 12, "h": 4},
+                            "config": {"unit": units[m2], "threshold": thresholds[m2]},
+                        },
+                    }
+                ],
+            }
+            for req in [
+                f"Add a full-width {m2} timeseries chart (unit '{units[m2]}', threshold {thresholds[m2]}) below the current canvas without overlapping.",
+                f"Put a 12-col live chart for {m2} ({units[m2]}, limit {thresholds[m2]}) at the bottom of the dashboard.",
+                f"Need {m2} trend full width below everything, alert threshold {thresholds[m2]} {units[m2]}.",
+            ]:
+                examples.append({"domain": dom["id"], "tier": "T1", "graph": graph, "metrics": dom["metrics"], "records": records, "request": req, "diff": diff_m2})
 
-            # 2. T1: Atomic side-by-side swap of the two top charts (tests final-state canvas validation!)
-            examples.append({
-                "domain": dom["id"],
-                "tier": "T1",
-                "graph": graph,
-                "metrics": dom["metrics"],
-                "records": records,
-                "request": f"Swap {m0}_chart and {m1}_chart on the top row so {m1}_chart is on the left (x=0,w=6) and {m0}_chart is on the right (x=6,w=6).",
-                "diff": {
-                    "summary": f"Swap {m0}_chart and {m1}_chart positions on the top row",
-                    "ops": [
-                        {"op": "update_dashboard_block", "blockId": f"{m0}_chart", "changes": {"position": {"x": 6, "y": 0, "w": 6, "h": 4}}},
-                        {"op": "update_dashboard_block", "blockId": f"{m1}_chart", "changes": {"position": {"x": 0, "y": 0, "w": 6, "h": 4}}},
-                    ],
-                },
-            })
+            # 2. T1: Atomic side-by-side swap of the two top charts (2 phrasing variants)
+            diff_swap = {
+                "summary": f"Swap {m0}_chart and {m1}_chart positions on the top row",
+                "ops": [
+                    {"op": "update_dashboard_block", "blockId": f"{m0}_chart", "changes": {"position": {"x": 6, "y": 0, "w": 6, "h": 4}}},
+                    {"op": "update_dashboard_block", "blockId": f"{m1}_chart", "changes": {"position": {"x": 0, "y": 0, "w": 6, "h": 4}}},
+                ],
+            }
+            for req in [
+                f"Swap {m0}_chart and {m1}_chart on the top row so {m1}_chart is on the left (x=0,w=6) and {m0}_chart is on the right (x=6,w=6).",
+                f"Flip the two top charts horizontally: move {m1}_chart to the left half and {m0}_chart to the right half.",
+            ]:
+                examples.append({"domain": dom["id"], "tier": "T1", "graph": graph, "metrics": dom["metrics"], "records": records, "request": req, "diff": diff_swap})
 
-            # 3. T1: Remove second chart + widen first chart + add third metric KPI
-            examples.append({
-                "domain": dom["id"],
-                "tier": "T1",
-                "graph": graph,
-                "metrics": dom["metrics"],
-                "records": records,
-                "request": f"Remove {m1}_chart, expand {m0}_chart to 8 columns (x=0,y=0,w=8,h=4), and add a 4-column {m2} KPI (aggregate latest, unit '{units[m2]}') beside it at x=8,y=0,w=4,h=4.",
-                "diff": {
-                    "summary": f"Replace {m1}_chart with widened {m0}_chart and {m2} KPI",
-                    "ops": [
-                        {"op": "remove_dashboard_block", "blockId": f"{m1}_chart"},
-                        {"op": "update_dashboard_block", "blockId": f"{m0}_chart", "changes": {"position": {"x": 0, "y": 0, "w": 8, "h": 4}}},
-                        {"op": "add_dashboard_block", "block": {"id": f"{m2}_kpi", "type": "kpi", "title": m2.replace("_", " ").title(), "metricKey": m2, "position": {"x": 8, "y": 0, "w": 4, "h": 4}, "config": {"aggregate": "latest", "unit": units[m2]}}},
-                    ],
-                },
-            })
+            # 3. T1: Remove second chart + widen first chart + add third metric KPI (2 phrasing variants)
+            diff_replace = {
+                "summary": f"Replace {m1}_chart with widened {m0}_chart and {m2} KPI",
+                "ops": [
+                    {"op": "remove_dashboard_block", "blockId": f"{m1}_chart"},
+                    {"op": "update_dashboard_block", "blockId": f"{m0}_chart", "changes": {"position": {"x": 0, "y": 0, "w": 8, "h": 4}}},
+                    {"op": "add_dashboard_block", "block": {"id": f"{m2}_kpi", "type": "kpi", "title": m2.replace("_", " ").title(), "metricKey": m2, "position": {"x": 8, "y": 0, "w": 4, "h": 4}, "config": {"aggregate": "latest", "unit": units[m2]}}},
+                ],
+            }
+            for req in [
+                f"Remove {m1}_chart, expand {m0}_chart to 8 columns (x=0,y=0,w=8,h=4), and add a 4-column {m2} KPI (aggregate latest, unit '{units[m2]}') beside it at x=8,y=0,w=4,h=4.",
+                f"Drop the {m1} chart, stretch {m0}_chart to 8 cols, and place a latest {m2} ({units[m2]}) KPI card in the remaining 4 cols on row 0.",
+            ]:
+                examples.append({"domain": dom["id"], "tier": "T1", "graph": graph, "metrics": dom["metrics"], "records": records, "request": req, "diff": diff_replace})
 
-            # 4. T2: Full-shell Theme + Side Nav + Registered DOM Surface mutations (2 accent variants)
-            for hex_color, color_name in rng.sample(accents, 2):
+            # 4. T2: Full-shell Theme + Side Nav + Registered DOM Surface mutations (3 accent variants)
+            for hex_color, color_name in rng.sample(accents, 3):
                 sidebar_pos = rng.choice(["right", "collapsed"])
                 density = rng.choice(["compact", "comfortable"])
+                diff_shell = {
+                    "summary": f"Apply {color_name} accent, set sidebar {sidebar_pos}, and highlight events panel",
+                    "ops": [
+                        {"op": "update_theme", "changes": {"accent": hex_color, "density": density}},
+                        {"op": "update_navigation", "sidebarPosition": sidebar_pos},
+                        {"op": "update_surface", "targetRuneId": f"block_active_{ev_id}_table", "changes": {"emphasis": "highlight", "accent": hex_color}},
+                    ],
+                }
+                for req in [
+                    f"Change theme accent to {hex_color} ({color_name}) with {density} density, move sidebar to {sidebar_pos}, and highlight block_active_{ev_id}_table.",
+                    f"Restyle shell: {color_name} accent ({hex_color}), {density} spacing, sidebar {sidebar_pos}, and emphasize the active {ev_label}s panel.",
+                ]:
+                    examples.append({
+                        "domain": dom["id"],
+                        "tier": "T2",
+                        "graph": graph,
+                        "metrics": dom["metrics"],
+                        "records": records,
+                        "active_context": {"selected_rune_id": f"block_active_{ev_id}_table"},
+                        "request": req,
+                        "diff": diff_shell,
+                    })
+
+            # 5. T2: Full Light <-> Dark WCAG AA theme flip + DOM header surface label (2 phrasing variants)
+            target_theme = DARK_THEME if theme_mode == "light" else LIGHT_THEME
+            target_mode_name = "dark control-room" if theme_mode == "light" else "clean light"
+            diff_flip = {
+                "summary": f"Switch to {target_mode_name} theme and emphasize header",
+                "ops": [
+                    {"op": "update_theme", "changes": copy.deepcopy(target_theme)},
+                    {"op": "update_surface", "targetRuneId": "shell_header", "changes": {"emphasis": "highlight"}},
+                ],
+            }
+            for req in [
+                f"Switch the entire app to a {target_mode_name} theme preserving WCAG AA contrast and emphasize shell_header.",
+                f"Flip UI colors to {target_mode_name} mode with readable AA contrast and highlight the top header bar.",
+            ]:
                 examples.append({
                     "domain": dom["id"],
                     "tier": "T2",
                     "graph": graph,
                     "metrics": dom["metrics"],
                     "records": records,
-                    "active_context": {"selected_rune_id": f"block_active_{ev_id}_table"},
-                    "request": f"Change theme accent to {hex_color} ({color_name}) with {density} density, move sidebar to {sidebar_pos}, and highlight block_active_{ev_id}_table.",
-                    "diff": {
-                        "summary": f"Apply {color_name} accent, set sidebar {sidebar_pos}, and highlight events panel",
-                        "ops": [
-                            {"op": "update_theme", "changes": {"accent": hex_color, "density": density}},
-                            {"op": "update_navigation", "sidebarPosition": sidebar_pos},
-                            {"op": "update_surface", "targetRuneId": f"block_active_{ev_id}_table", "changes": {"emphasis": "highlight", "accent": hex_color}},
-                        ],
-                    },
+                    "active_context": {"selected_rune_id": "shell_header"},
+                    "request": req,
+                    "diff": diff_flip,
                 })
 
-            # 5. T2: Full Light <-> Dark WCAG AA theme flip + DOM header surface label
-            target_theme = DARK_THEME if theme_mode == "light" else LIGHT_THEME
-            target_mode_name = "dark control-room" if theme_mode == "light" else "clean light"
-            examples.append({
-                "domain": dom["id"],
-                "tier": "T2",
-                "graph": graph,
-                "metrics": dom["metrics"],
-                "records": records,
-                "active_context": {"selected_rune_id": "shell_header"},
-                "request": f"Switch the entire app to a {target_mode_name} theme preserving WCAG AA contrast and emphasize shell_header.",
-                "diff": {
-                    "summary": f"Switch to {target_mode_name} theme and emphasize header",
-                    "ops": [
-                        {"op": "update_theme", "changes": copy.deepcopy(target_theme)},
-                        {"op": "update_surface", "targetRuneId": "shell_header", "changes": {"emphasis": "highlight"}},
-                    ],
-                },
-            })
+            # 6. T2: Rename nav item + mute secondary chart DOM surface + brandTitle
+            diff_nav = {
+                "summary": f"Rename {ev_id}s nav label, mute {m1}_chart, and set sm radius",
+                "ops": [
+                    {"op": "update_navigation", "updateItems": [{"id": f"{ev_id}s", "changes": {"label": "Priority Alerts"}}]},
+                    {"op": "update_surface", "targetRuneId": f"block_{m1}_chart", "changes": {"emphasis": "muted"}},
+                    {"op": "update_theme", "changes": {"radius": "sm"}},
+                ],
+            }
+            for req in [
+                f"Rename nav_{ev_id}s label to 'Priority Alerts', mute block_{m1}_chart, and set radius to sm.",
+                f"Call the {ev_id}s sidebar tab 'Priority Alerts', tone down the {m1} chart surface, and make corners sharper (sm).",
+            ]:
+                examples.append({
+                    "domain": dom["id"],
+                    "tier": "T2",
+                    "graph": graph,
+                    "metrics": dom["metrics"],
+                    "records": records,
+                    "active_context": {"selected_rune_id": f"nav_{ev_id}s"},
+                    "request": req,
+                    "diff": diff_nav,
+                })
 
-            # 6. T2: Rename nav item + hide/mute secondary chart DOM surface
-            examples.append({
-                "domain": dom["id"],
-                "tier": "T2",
-                "graph": graph,
-                "metrics": dom["metrics"],
-                "records": records,
-                "active_context": {"selected_rune_id": f"nav_{ev_id}s"},
-                "request": f"Rename nav_{ev_id}s label to 'Priority Alerts', mute block_{m1}_chart, and set radius to sm.",
-                "diff": {
-                    "summary": f"Rename {ev_id}s nav label, mute {m1}_chart, and set sm radius",
-                    "ops": [
-                        {"op": "update_navigation", "updateItems": [{"id": f"{ev_id}s", "changes": {"label": "Priority Alerts"}}]},
-                        {"op": "update_surface", "targetRuneId": f"block_{m1}_chart", "changes": {"emphasis": "muted"}},
-                        {"op": "update_theme", "changes": {"radius": "sm"}},
-                    ],
-                },
-            })
-
-            # 7. T3: Add entity linked to asset + dashboard table + nav item
-            examples.append({
-                "domain": dom["id"],
-                "tier": "T3",
-                "graph": graph,
-                "metrics": dom["metrics"],
-                "records": records,
-                "request": f"Add an audit_check entity (auditor string required, {asset_id}_id reference required, passed boolean default false) linked to {asset_id}, show its table full-width at y=8, and add an Audits nav item.",
-                "diff": {
-                    "summary": f"Add audit_check entity linked to {asset_id} with table and nav item",
-                    "ops": [
-                        {
-                            "op": "add_entity",
-                            "entity": {
-                                "id": "audit_check",
-                                "label": "Audit Check",
-                                "fields": [
-                                    {"id": "auditor", "label": "Auditor", "type": "string", "required": True},
-                                    {"id": f"{asset_id}_id", "label": asset_label, "type": "reference", "required": True},
-                                    {"id": "passed", "label": "Passed", "type": "boolean", "defaultValue": False},
-                                ],
-                            },
+            # 7. T3: Add entity linked to asset + dashboard table + nav item (2 phrasing variants)
+            diff_audit = {
+                "summary": f"Add audit_check entity linked to {asset_id} with table and nav item",
+                "ops": [
+                    {
+                        "op": "add_entity",
+                        "entity": {
+                            "id": "audit_check",
+                            "label": "Audit Check",
+                            "fields": [
+                                {"id": "auditor", "label": "Auditor", "type": "string", "required": True},
+                                {"id": f"{asset_id}_id", "label": asset_label, "type": "reference", "required": True},
+                                {"id": "passed", "label": "Passed", "type": "boolean", "defaultValue": False},
+                            ],
                         },
-                        {"op": "add_relation", "relation": {"id": f"audit_{asset_id}", "fromEntity": "audit_check", "fromField": f"{asset_id}_id", "toEntity": asset_id, "cardinality": "many_to_one", "label": "checks"}},
-                        {"op": "add_dashboard_block", "block": {"id": "audits_table", "type": "entity_table", "title": "Audits", "entityId": "audit_check", "position": {"x": 0, "y": 8, "w": 12, "h": 4}, "config": {}}},
-                        {"op": "update_navigation", "addItems": [{"id": "audits", "label": "Audits", "icon": "check", "targetType": "entity", "entityId": "audit_check"}]},
-                    ],
-                },
-            })
+                    },
+                    {"op": "add_relation", "relation": {"id": f"audit_{asset_id}", "fromEntity": "audit_check", "fromField": f"{asset_id}_id", "toEntity": asset_id, "cardinality": "many_to_one", "label": "checks"}},
+                    {"op": "add_dashboard_block", "block": {"id": "audits_table", "type": "entity_table", "title": "Audits", "entityId": "audit_check", "position": {"x": 0, "y": 8, "w": 12, "h": 4}, "config": {}}},
+                    {"op": "update_navigation", "addItems": [{"id": "audits", "label": "Audits", "icon": "check", "targetType": "entity", "entityId": "audit_check"}]},
+                ],
+            }
+            for req in [
+                f"Add an audit_check entity (auditor string required, {asset_id}_id reference required, passed boolean default false) linked to {asset_id}, show its table full-width at y=8, and add an Audits nav item.",
+                f"Create an Audit Check module tied to {asset_label} (required auditor, {asset_id}_id reference, boolean passed=false), display its full-width table at the bottom, and wire an Audits tab into the sidebar.",
+            ]:
+                examples.append({"domain": dom["id"], "tier": "T3", "graph": graph, "metrics": dom["metrics"], "records": records, "request": req, "diff": diff_audit})
 
-            # 8. T4: Safe required add_field with non-empty default on existing records + require_non_empty guard
-            examples.append({
-                "domain": dom["id"],
-                "tier": "T4",
-                "graph": graph,
-                "metrics": dom["metrics"],
-                "records": records,
-                "request": f"Add a required string field owner to {ev_id} with defaultValue 'ops' so existing records stay valid, and enforce require_non_empty on note when running close_{ev_id}.",
-                "diff": {
-                    "summary": f"Add required owner field with default 'ops' on {ev_id} and require note on close_{ev_id}",
-                    "ops": [
-                        {"op": "add_field", "entityId": ev_id, "field": {"id": "owner", "label": "Owner", "type": "string", "required": True, "defaultValue": "ops"}},
-                        {"op": "add_guard", "actionId": f"close_{ev_id}", "guard": {"type": "require_non_empty", "field": "note", "errorMessage": f"Closing note is required for {ev_label}"}},
-                    ],
-                },
-            })
+            # 8. T4: Safe required add_field with non-empty default on existing records + require_non_empty guard (2 phrasing variants)
+            diff_guard = {
+                "summary": f"Add required owner field with default 'ops' on {ev_id} and require note on close_{ev_id}",
+                "ops": [
+                    {"op": "add_field", "entityId": ev_id, "field": {"id": "owner", "label": "Owner", "type": "string", "required": True, "defaultValue": "ops"}},
+                    {"op": "add_guard", "actionId": f"close_{ev_id}", "guard": {"type": "require_non_empty", "field": "note", "errorMessage": f"Closing note is required for {ev_label}"}},
+                ],
+            }
+            for req in [
+                f"Add a required string field owner to {ev_id} with defaultValue 'ops' so existing records stay valid, and enforce require_non_empty on note when running close_{ev_id}.",
+                f"Require an owner field (default 'ops') on {ev_id} without breaking existing rows, and block close_{ev_id} unless note is filled.",
+            ]:
+                examples.append({"domain": dom["id"], "tier": "T4", "graph": graph, "metrics": dom["metrics"], "records": records, "request": req, "diff": diff_guard})
 
-            # 9. T4: Numeric compare + forbid_when action on asset + action_form
-            examples.append({
-                "domain": dom["id"],
-                "tier": "T4",
-                "graph": graph,
-                "metrics": dom["metrics"],
-                "records": records,
-                "request": f"Add a set_capacity update action on {asset_id} forbidding offline status and requiring capacity_pct between 0 and 100, and add a 6-col action_form for it below the canvas.",
-                "diff": {
-                    "summary": f"Add guarded set_capacity action on {asset_id} with action form",
-                    "ops": [
-                        {
-                            "op": "add_action",
-                            "action": {
-                                "id": "set_capacity",
-                                "entityId": asset_id,
-                                "label": "Set capacity",
-                                "mutationType": "update",
-                                "guards": [
-                                    {"type": "forbid_when", "field": "status", "equals": "offline", "errorMessage": f"Offline {asset_label} cannot change capacity"},
-                                    {"type": "numeric_compare", "field": "capacity_pct", "operator": "gte", "value": 0, "errorMessage": "Capacity must be >= 0"},
-                                    {"type": "numeric_compare", "field": "capacity_pct", "operator": "lte", "value": 100, "errorMessage": "Capacity must be <= 100"},
-                                ],
-                            },
+            # 9. T4: Numeric compare + forbid_when action on asset + action_form (2 phrasing variants)
+            diff_cap = {
+                "summary": f"Add guarded set_capacity action on {asset_id} with action form",
+                "ops": [
+                    {
+                        "op": "add_action",
+                        "action": {
+                            "id": "set_capacity",
+                            "entityId": asset_id,
+                            "label": "Set capacity",
+                            "mutationType": "update",
+                            "guards": [
+                                {"type": "forbid_when", "field": "status", "equals": "offline", "errorMessage": f"Offline {asset_label} cannot change capacity"},
+                                {"type": "numeric_compare", "field": "capacity_pct", "operator": "gte", "value": 0, "errorMessage": "Capacity must be >= 0"},
+                                {"type": "numeric_compare", "field": "capacity_pct", "operator": "lte", "value": 100, "errorMessage": "Capacity must be <= 100"},
+                            ],
                         },
-                        {"op": "add_dashboard_block", "block": {"id": "set_capacity_form", "type": "action_form", "title": "Set Capacity", "entityId": asset_id, "position": {"x": 0, "y": 8, "w": 6, "h": 4}, "config": {"actionId": "set_capacity"}}},
-                    ],
-                },
-            })
+                    },
+                    {"op": "add_dashboard_block", "block": {"id": "set_capacity_form", "type": "action_form", "title": "Set Capacity", "entityId": asset_id, "position": {"x": 0, "y": 8, "w": 6, "h": 4}, "config": {"actionId": "set_capacity"}}},
+                ],
+            }
+            for req in [
+                f"Add a set_capacity update action on {asset_id} forbidding offline status and requiring capacity_pct between 0 and 100, and add a 6-col action_form for it below the canvas.",
+                f"Let operators run set_capacity on {asset_id} (0..100% bounds, blocked if status is offline) and put a 6-column form at the bottom left.",
+            ]:
+                examples.append({"domain": dom["id"], "tier": "T4", "graph": graph, "metrics": dom["metrics"], "records": records, "request": req, "diff": diff_cap})
 
-            # 10. T5: Full-stack atomic module (entity + FK relation + create/close guarded actions + side-by-side table & form + nav item)
-            examples.append({
-                "domain": dom["id"],
-                "tier": "T5",
-                "graph": graph,
-                "metrics": dom["metrics"],
-                "records": records,
-                "active_context": {"selected_entity": ev_id, "selected_record_id": f"{ev_id}-1"},
-                "request": (
+            # 10. T5: Full-stack atomic module (3 phrasing variants)
+            diff_full = {
+                "summary": f"Add {mod_label} module linked to {ev_label} with {guard_field} close guard, canvas blocks, and nav item",
+                "ops": [
+                    {
+                        "op": "add_entity",
+                        "entity": {
+                            "id": mod_id,
+                            "label": mod_label,
+                            "fields": [
+                                {"id": "title", "label": "Title", "type": "string", "required": True},
+                                {"id": f"{ev_id}_id", "label": ev_label, "type": "reference", "required": True},
+                                {"id": "status", "label": "Status", "type": "enum", "required": True, "defaultValue": "open", "enumValues": ["open", "in_progress", "closed"]},
+                                {"id": guard_field, "label": guard_field.replace("_", " ").title(), "type": "string"},
+                            ],
+                        },
+                    },
+                    {"op": "add_relation", "relation": {"id": f"{mod_id}_{ev_id}", "fromEntity": mod_id, "fromField": f"{ev_id}_id", "toEntity": ev_id, "cardinality": "many_to_one", "label": "handles"}},
+                    {"op": "add_action", "action": {"id": f"create_{mod_id}", "entityId": mod_id, "label": f"Create {mod_label}", "mutationType": "create"}},
+                    {
+                        "op": "add_action",
+                        "action": {
+                            "id": close_action_id,
+                            "entityId": mod_id,
+                            "label": f"Close {mod_label}",
+                            "mutationType": "transition",
+                            "targetField": "status",
+                            "targetValue": "closed",
+                            "guards": [
+                                {"type": "forbid_when", "field": "status", "equals": "closed", "errorMessage": f"{mod_label} is already closed"},
+                                {"type": "require_non_empty", "field": guard_field, "errorMessage": f"{guard_field} is required to close {mod_label}"},
+                            ],
+                        },
+                    },
+                    {"op": "add_dashboard_block", "block": {"id": f"{mod_id}_table", "type": "entity_table", "title": f"{mod_label}s", "entityId": mod_id, "position": {"x": 0, "y": 8, "w": 7, "h": 4}, "config": {}}},
+                    {"op": "add_dashboard_block", "block": {"id": f"create_{mod_id}_form", "type": "action_form", "title": f"New {mod_label}", "entityId": mod_id, "position": {"x": 7, "y": 8, "w": 5, "h": 4}, "config": {"actionId": f"create_{mod_id}"}}},
+                    {"op": "update_navigation", "addItems": [{"id": nav_slug, "label": f"{mod_label}s", "icon": "clipboard", "targetType": "entity", "entityId": mod_id, "badgeEntityId": mod_id, "badgeStatus": "open"}]},
+                ],
+            }
+            for req in [
+                (
                     f"Add a {mod_id} entity (title required, {ev_id}_id reference required, status enum open/in_progress/closed default open, "
                     f"{guard_field} string) linked to {ev_id}, add create_{mod_id} and {close_action_id} guarded by require_non_empty on {guard_field}, "
                     f"place its table and create form side-by-side below the canvas, and add a {mod_label}s nav item with open badge."
                 ),
-                "diff": {
-                    "summary": f"Add {mod_label} module linked to {ev_label} with {guard_field} close guard, canvas blocks, and nav item",
-                    "ops": [
-                        {
-                            "op": "add_entity",
-                            "entity": {
-                                "id": mod_id,
-                                "label": mod_label,
-                                "fields": [
-                                    {"id": "title", "label": "Title", "type": "string", "required": True},
-                                    {"id": f"{ev_id}_id", "label": ev_label, "type": "reference", "required": True},
-                                    {"id": "status", "label": "Status", "type": "enum", "required": True, "defaultValue": "open", "enumValues": ["open", "in_progress", "closed"]},
-                                    {"id": guard_field, "label": guard_field.replace("_", " ").title(), "type": "string"},
-                                ],
-                            },
-                        },
-                        {"op": "add_relation", "relation": {"id": f"{mod_id}_{ev_id}", "fromEntity": mod_id, "fromField": f"{ev_id}_id", "toEntity": ev_id, "cardinality": "many_to_one", "label": "handles"}},
-                        {"op": "add_action", "action": {"id": f"create_{mod_id}", "entityId": mod_id, "label": f"Create {mod_label}", "mutationType": "create"}},
-                        {
-                            "op": "add_action",
-                            "action": {
-                                "id": close_action_id,
-                                "entityId": mod_id,
-                                "label": f"Close {mod_label}",
-                                "mutationType": "transition",
-                                "targetField": "status",
-                                "targetValue": "closed",
-                                "guards": [
-                                    {"type": "forbid_when", "field": "status", "equals": "closed", "errorMessage": f"{mod_label} is already closed"},
-                                    {"type": "require_non_empty", "field": guard_field, "errorMessage": f"{guard_field} is required to close {mod_label}"},
-                                ],
-                            },
-                        },
-                        {"op": "add_dashboard_block", "block": {"id": f"{mod_id}_table", "type": "entity_table", "title": f"{mod_label}s", "entityId": mod_id, "position": {"x": 0, "y": 8, "w": 7, "h": 4}, "config": {}}},
-                        {"op": "add_dashboard_block", "block": {"id": f"create_{mod_id}_form", "type": "action_form", "title": f"New {mod_label}", "entityId": mod_id, "position": {"x": 7, "y": 8, "w": 5, "h": 4}, "config": {"actionId": f"create_{mod_id}"}}},
-                        {"op": "update_navigation", "addItems": [{"id": nav_slug, "label": f"{mod_label}s", "icon": "clipboard", "targetType": "entity", "entityId": mod_id, "badgeEntityId": mod_id, "badgeStatus": "open"}]},
-                    ],
-                },
+                (
+                    f"Evolve the app from this {ev_label}: build a {mod_label} ({mod_id}) workflow linked to {ev_id} with create_{mod_id} and {close_action_id} "
+                    f"(must have non-empty {guard_field} before closing), put the table + new-item form side-by-side under the current layout, and add {mod_label}s with an open count badge to the side nav."
+                ),
+                (
+                    f"Create {mod_id} module referencing {ev_id}: fields title!, {ev_id}_id!, status(open|in_progress|closed)=open, {guard_field}; "
+                    f"actions create_{mod_id} and guarded {close_action_id} requiring {guard_field}; add table (7 cols) + form (5 cols) at y=8 and sidebar item {nav_slug}."
+                ),
+            ]:
+                examples.append({
+                    "domain": dom["id"],
+                    "tier": "T5",
+                    "graph": graph,
+                    "metrics": dom["metrics"],
+                    "records": records,
+                    "active_context": {"selected_entity": ev_id, "selected_record_id": f"{ev_id}-1"},
+                    "request": req,
+                    "diff": diff_full,
+                })
+
+            # 11. T6 (Data Discovery & Wiring): natural language without naming exact metricKey/entityId
+            m_summaries = [
+                f"{m0}: latest={thresholds[m0] + 10}{units[m0]} on {asset_label}-01 (threshold {thresholds[m0]} -> BREACH)",
+                f"{m1}: latest={thresholds[m1]}{units[m1]} on {asset_label}-01",
+                f"{m2}: latest={thresholds[m2] // 2 if isinstance(thresholds[m2], int) else thresholds[m2]}{units[m2]} on {asset_label}-01 (no timeseries chart yet)",
+            ]
+            diff_discover = {
+                "summary": f"Wire unplotted {m2} chart and degraded {asset_label} counter side-by-side at y=8",
+                "ops": [
+                    {"op": "add_dashboard_block", "block": {"id": f"{m2}_live_chart", "type": "timeseries", "title": m2.replace("_", " ").title(), "metricKey": m2, "position": {"x": 0, "y": 8, "w": 8, "h": 4}, "config": {"unit": units[m2], "threshold": thresholds[m2]}}},
+                    {"op": "add_dashboard_block", "block": {"id": f"degraded_{asset_id}_kpi", "type": "kpi", "title": f"Degraded {asset_label}s", "entityId": asset_id, "position": {"x": 8, "y": 8, "w": 4, "h": 4}, "config": {"aggregate": "count", "where": {"status": "degraded"}}}},
+                ],
+            }
+            for req in [
+                f"Plot the remaining telemetry metric that isn't charted yet in an 8-col chart at the bottom, and put a 4-col counter next to it showing how many {asset_label.lower()}s are degraded.",
+                f"We're missing a trend chart for our third live sensor metric — add it at the bottom (8 cols) beside a KPI counting degraded {asset_label.lower()}s (4 cols).",
+            ]:
+                examples.append({
+                    "domain": dom["id"],
+                    "tier": "T6",
+                    "graph": graph,
+                    "metrics": dom["metrics"],
+                    "metric_summaries": m_summaries,
+                    "records": records,
+                    "request": req,
+                    "diff": diff_discover,
+                })
+
+            diff_discover_highlight = {
+                "summary": f"Highlight the {ev_label}s panel and emphasize open {ev_label}s KPI",
+                "ops": [
+                    {"op": "update_surface", "targetRuneId": f"block_active_{ev_id}_table", "changes": {"emphasis": "highlight"}},
+                    {"op": "update_surface", "targetRuneId": f"block_open_{ev_id}_kpi", "changes": {"emphasis": "highlight"}},
+                ],
+            }
+            examples.append({
+                "domain": dom["id"],
+                "tier": "T6",
+                "graph": graph,
+                "metrics": dom["metrics"],
+                "metric_summaries": m_summaries,
+                "records": records,
+                "request": f"Highlight whichever table shows active {ev_label.lower()}s and also emphasize the counter card tracking open ones.",
+                "diff": diff_discover_highlight,
             })
 
     return examples
@@ -497,11 +553,16 @@ def main() -> int:
     out_dir.mkdir(parents=True, exist_ok=True)
 
     raw_examples = generate_examples()
+    batch_inputs = [
+        {"graph": ex["graph"], "diff": ex["diff"], "metrics": ex["metrics"], "records": ex["records"]}
+        for ex in raw_examples
+    ]
+    batch_results = verify_and_apply_batch(batch_inputs)
+
     verified_rows: list[dict[str, Any]] = []
     failed = 0
 
-    for ex in raw_examples:
-        res = verify_and_apply(ex["graph"], ex["diff"], metrics=ex["metrics"], records=ex["records"])
+    for ex, res in zip(raw_examples, batch_results):
         if not res.ok:
             failed += 1
             print(f"[SKIP FAIL] {ex['domain']}/{ex['tier']}: {res.error} {res.verification}", file=sys.stderr)
@@ -512,6 +573,7 @@ def main() -> int:
             ex["request"],
             metrics=ex["metrics"],
             active_context=ex.get("active_context"),
+            metric_summaries=ex.get("metric_summaries"),
         )
         verified_rows.append(
             {

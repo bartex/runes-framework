@@ -45,6 +45,7 @@ Hard invariants enforced by runes.verify():
 - 12-column canvas: 0 <= x, w >= 1, x + w <= 12, 0 <= y, h >= 1, and ZERO overlapping blocks.
 - Referential integrity: relations, actions, guards, navigation items, dashboard blocks, and update_surface targets must reference existing IDs (or IDs created by earlier ops in the same diff).
 - When live_dom_tree is present it lists the rendered DOM rune nodes with screen geometry, which is the truth about what the user sees now.
+- When the user describes data, metrics, or tables in plain language without naming exact IDs, inspect entities, relations, metrics, metrics_live, and live_dom_tree to pick the exact existing entityId, metricKey, fields, where filters, and targetRuneId.
 - Output ONLY raw JSON. No markdown fences, no commentary."""
 
 
@@ -127,7 +128,11 @@ def _registered_rune_ids(graph: dict[str, Any]) -> list[str]:
     return ids
 
 
-def inspect_graph(graph: dict[str, Any], metrics: list[str] | None = None) -> str:
+def inspect_graph(
+    graph: dict[str, Any],
+    metrics: list[str] | None = None,
+    metric_summaries: list[str] | None = None,
+) -> str:
     """Compact deterministic graph snapshot matching framework/src/lib/runes/engine.ts."""
     lines: list[str] = []
     theme = graph["theme"]
@@ -190,6 +195,10 @@ def inspect_graph(graph: dict[str, Any], metrics: list[str] | None = None) -> st
 
     if metrics:
         lines.append(f"metrics: {', '.join(metrics)}")
+    if metric_summaries:
+        lines.append("metrics_live:")
+        for summary_line in metric_summaries:
+            lines.append(f"- {summary_line}")
 
     return "\n".join(lines)
 
@@ -251,11 +260,12 @@ def format_user_prompt(
     metrics: list[str] | None = None,
     active_context: dict[str, Any] | None = None,
     include_dom_tree: bool = True,
+    metric_summaries: list[str] | None = None,
 ) -> str:
     """Build JSON user message matching framework/src/lib/compile/model-router.ts buildUserMessage."""
     ctx = active_context or {}
     payload: dict[str, Any] = {
-        "graph": inspect_graph(graph, metrics),
+        "graph": inspect_graph(graph, metrics, metric_summaries=metric_summaries),
         "active_context": {
             "selected_rune_id": ctx.get("selected_rune_id"),
             "selected_record_id": ctx.get("selected_record_id"),

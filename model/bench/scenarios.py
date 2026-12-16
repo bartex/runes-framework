@@ -28,6 +28,7 @@ class BenchScenario:
     gold_diff: dict[str, Any]
     assertions: list[AssertionFn]
     records: list[dict[str, Any]] = field(default_factory=list)
+    metric_summaries: list[str] = field(default_factory=list)
     active_context: dict[str, Any] | None = None
     max_expected_ops: int | None = None
 
@@ -1267,5 +1268,116 @@ RUNES_BENCH_SCENARIOS: list[BenchScenario] = [
             _theme_eq("accent", "#f97316"),
         ],
         max_expected_ops=10,
+    ),
+
+    # ===================== DATA DISCOVERY & WIRING (T6 — 4 scenarios, 1 per domain) =====================
+    BenchScenario(
+        id="ind_t6_discover_breach_and_critical",
+        domain="industrial_plant",
+        tier="T6",
+        title="Data discovery: infer unplotted metric + critical open alarms KPI without exact IDs",
+        graph=INDUSTRIAL_GRAPH,
+        metrics=INDUSTRIAL_METRICS,
+        metric_summaries=[
+            "temperature: latest=612°C on Turbine-T1 (threshold 580 -> BREACH)",
+            "vibration: latest=6.8mm/s on Turbine-T1 (threshold 6.5 -> BREACH)",
+            "pressure: latest=42bar on Turbine-T1 (normal, no timeseries chart yet)",
+        ],
+        records=INDUSTRIAL_RECORDS,
+        request="Plot the telemetry metric that doesn't have a live line chart yet in an 8-col panel at the bottom, and put a 4-col counter next to it showing how many open critical alerts we have right now.",
+        gold_diff={
+            "summary": "Add pressure timeseries and open critical alarms KPI side-by-side at y=9",
+            "ops": [
+                {"op": "add_dashboard_block", "block": {"id": "pressure_live_chart", "type": "timeseries", "title": "Pressure", "metricKey": "pressure", "position": {"x": 0, "y": 9, "w": 8, "h": 4}, "config": {"unit": "bar"}}},
+                {"op": "add_dashboard_block", "block": {"id": "critical_open_alarms_kpi", "type": "kpi", "title": "Open Critical Alarms", "entityId": "alarm", "position": {"x": 8, "y": 9, "w": 4, "h": 4}, "config": {"aggregate": "count", "where": {"status": "open", "severity": "critical"}}}},
+            ],
+        },
+        assertions=[
+            _has_block_type("timeseries", metric_key="pressure"),
+            _has_block_type("kpi", entity_id="alarm"),
+        ],
+        max_expected_ops=3,
+    ),
+    BenchScenario(
+        id="gpu_t6_discover_power_and_highlight",
+        domain="gpu_cluster",
+        tier="T6",
+        title="Data discovery: infer power_w metric + highlight cluster alerts surface without exact IDs",
+        graph=GPU_CLUSTER_GRAPH,
+        metrics=GPU_METRICS,
+        metric_summaries=[
+            "gpu_temp: latest=86C on h100-eu-01 (threshold 82 -> BREACH)",
+            "vram_pct: latest=94% on h100-eu-01",
+            "power_w: latest=690W on h100-eu-01 (no timeseries chart yet)",
+        ],
+        records=GPU_RECORDS,
+        request="Add a full-width live chart for power consumption at the bottom of the canvas and highlight whichever panel currently lists cluster problems.",
+        gold_diff={
+            "summary": "Add power_w timeseries chart at y=8 and highlight cluster alerts panel",
+            "ops": [
+                {"op": "add_dashboard_block", "block": {"id": "power_trend", "type": "timeseries", "title": "Power Draw Trend", "metricKey": "power_w", "position": {"x": 0, "y": 8, "w": 12, "h": 4}, "config": {"unit": "W"}}},
+                {"op": "update_surface", "targetRuneId": "block_cluster_alerts", "changes": {"emphasis": "highlight"}},
+            ],
+        },
+        assertions=[
+            _has_block_type("timeseries", metric_key="power_w"),
+            _surface_has("block_cluster_alerts", "emphasis", "highlight"),
+        ],
+        max_expected_ops=3,
+    ),
+    BenchScenario(
+        id="flt_t6_discover_alerts_table_and_nav",
+        domain="autonomous_fleet",
+        tier="T6",
+        title="Data discovery: wire existing alert entity to dashboard table and badged sidebar tab",
+        graph=FLEET_GRAPH,
+        metrics=FLEET_METRICS,
+        metric_summaries=[
+            "battery_pct: latest=42% on FALCON-1",
+            "wind_kt: latest=24kt on FALCON-1",
+            "payload_kg: latest=4.2kg on FALCON-1",
+        ],
+        records=FLEET_RECORDS,
+        request="Operators can't see flight problems on the main screen yet — put a full-width table for them below the drones table and add a sidebar tab with an open counter badge.",
+        gold_diff={
+            "summary": "Add Flight Alerts table at y=8 and badged Alerts sidebar tab",
+            "ops": [
+                {"op": "add_dashboard_block", "block": {"id": "flight_alerts_table", "type": "alarm_table", "title": "Flight Alerts", "entityId": "alert", "position": {"x": 0, "y": 8, "w": 12, "h": 4}, "config": {}}},
+                {"op": "update_navigation", "addItems": [{"id": "flight_alerts", "label": "Alerts", "icon": "bell", "targetType": "entity", "entityId": "alert", "badgeEntityId": "alert", "badgeStatus": "open"}]},
+            ],
+        },
+        assertions=[
+            _has_block_type("alarm_table", entity_id="alert"),
+            _has_nav_item_for_entity("alert"),
+        ],
+        max_expected_ops=3,
+    ),
+    BenchScenario(
+        id="saas_t6_discover_rps_and_degraded_kpi",
+        domain="saas_ops",
+        tier="T6",
+        title="Data discovery: chart unplotted request volume beside count of degraded services",
+        graph=SAAS_GRAPH,
+        metrics=SAAS_METRICS,
+        metric_summaries=[
+            "latency_p99: latest=420ms on checkout-api",
+            "error_rate: latest=3.1% on checkout-api",
+            "rps: latest=1840req/s on checkout-api (not charted yet)",
+        ],
+        records=SAAS_RECORDS,
+        request="Show request throughput in an 8-column chart at the bottom row, and put a 4-column KPI right next to it counting how many services are currently degraded.",
+        gold_diff={
+            "summary": "Add rps timeseries chart and degraded services KPI side-by-side at y=8",
+            "ops": [
+                {"op": "add_dashboard_block", "block": {"id": "throughput_chart", "type": "timeseries", "title": "Request Throughput", "metricKey": "rps", "position": {"x": 0, "y": 8, "w": 8, "h": 4}, "config": {"unit": "req/s"}}},
+                {"op": "add_dashboard_block", "block": {"id": "degraded_services_kpi", "type": "kpi", "title": "Degraded Services", "entityId": "service", "position": {"x": 8, "y": 8, "w": 4, "h": 4}, "config": {"aggregate": "count", "where": {"status": "degraded"}}}},
+            ],
+        },
+        assertions=[
+            _has_block_type("timeseries", metric_key="rps"),
+            _has_block_type("kpi", entity_id="service"),
+            _blocks_same_row("throughput_chart", "degraded_services_kpi"),
+        ],
+        max_expected_ops=3,
     ),
 ]

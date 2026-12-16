@@ -66,6 +66,50 @@ def verify_and_apply(
     )
 
 
+def verify_and_apply_batch(items: list[dict[str, Any]]) -> list[VerifyBridgeResult]:
+    """Batch-verify a list of {graph, diff, metrics?, records?} in a single verify-cli invocation."""
+    if not items:
+        return []
+    proc = subprocess.run(
+        [str(TSX_BIN), str(VERIFY_CLI)],
+        cwd=str(FRAMEWORK_DIR),
+        input=json.dumps(items),
+        text=True,
+        capture_output=True,
+        check=False,
+        timeout=60,
+    )
+    stdout = proc.stdout.strip()
+    if not stdout:
+        err = {"code": "cli_empty", "message": proc.stderr.strip() or f"exit={proc.returncode}"}
+        return [VerifyBridgeResult(ok=False, verification=None, applied_graph=None, error=err) for _ in items]
+
+    parsed = json.loads(stdout)
+    if not isinstance(parsed, list):
+        return [
+            verify_and_apply(
+                item["graph"],
+                item["diff"],
+                metrics=item.get("metrics"),
+                records=item.get("records"),
+            )
+            for item in items
+        ]
+
+    results: list[VerifyBridgeResult] = []
+    for data in parsed:
+        applied = data.get("applied")
+        results.append(
+            VerifyBridgeResult(
+                ok=bool(data.get("ok")),
+                verification=data.get("verification"),
+                applied_graph=applied.get("graph") if isinstance(applied, dict) else None,
+                error=data.get("error"),
+            )
+        )
+    return results
+
+
 @dataclass
 class RewardBreakdown:
     total: float

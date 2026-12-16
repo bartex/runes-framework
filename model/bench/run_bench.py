@@ -21,6 +21,26 @@ from bench.scenarios import RUNES_BENCH_SCENARIOS, BenchScenario
 from bench.verify_bridge import score_runes_diff
 
 
+def _load_framework_env_key() -> str:
+    for env_file in (
+        MODEL_ROOT.parent / ".env",
+        MODEL_ROOT.parent / "framework" / ".env.local",
+        MODEL_ROOT.parent / "framework" / ".env",
+    ):
+        if not env_file.exists():
+            continue
+        for line in env_file.read_text(encoding="utf-8").splitlines():
+            line = line.strip()
+            if not line or line.startswith("#") or "=" not in line:
+                continue
+            k, v = line.split("=", 1)
+            if k.strip() in ("FIREWORKS_API_KEY", "RUNES_MODEL_API_KEY"):
+                val = v.strip().strip('"').strip("'")
+                if val:
+                    return val
+    return ""
+
+
 def _call_model(
     base_url: str,
     api_key: str,
@@ -29,28 +49,55 @@ def _call_model(
     temperature: float,
     max_tokens: int,
 ) -> tuple[str, float, int, int]:
-    from openai import OpenAI
+    import urllib.error
+    import urllib.request
 
-    client = OpenAI(base_url=base_url, api_key=api_key)
-    t0 = time.perf_counter()
-    kwargs: dict[str, Any] = {}
-    if "qwen3" in model.lower():
-        kwargs["extra_body"] = {"chat_template_kwargs": {"enable_thinking": False}}
-    resp = client.chat.completions.create(
-        model=model,
-        temperature=temperature,
-        max_tokens=max_tokens,
-        messages=[
+    url = base_url.rstrip("/") + "/chat/completions"
+    body: dict[str, Any] = {
+        "model": model,
+        "temperature": temperature,
+        "max_tokens": max_tokens,
+        "messages": [
             {"role": "system", "content": SYSTEM_PROMPT},
             {"role": "user", "content": user_prompt},
         ],
-        **kwargs,
+    }
+    lower_model = model.lower()
+    if "qwen3" in lower_model:
+        body["chat_template_kwargs"] = {"enable_thinking": False}
+    elif "glm-5p3" in lower_model or "glm-5.3" in lower_model or "muse-glimmer" in lower_model:
+        body["reasoning_effort"] = "low"
+
+    headers = {
+        "Content-Type": "application/json",
+        "User-Agent": "runes-bench/0.1",
+    }
+    if api_key:
+        headers["Authorization"] = f"Bearer {api_key}"
+
+    req = urllib.request.Request(
+        url,
+        data=json.dumps(body).encode("utf-8"),
+        headers=headers,
+        method="POST",
     )
+
+    t0 = time.perf_counter()
+    try:
+        with urllib.request.urlopen(req, timeout=60) as resp:
+            raw_resp = resp.read().decode("utf-8")
+    except urllib.error.HTTPError as exc:
+        err_body = exc.read().decode("utf-8", errors="replace")[:400]
+        raise RuntimeError(f"HTTP {exc.code} from {url}: {err_body}") from exc
     elapsed_ms = (time.perf_counter() - t0) * 1000.0
-    content = resp.choices[0].message.content or ""
-    usage = resp.usage
-    prompt_tokens = int(getattr(usage, "prompt_tokens", 0) or 0)
-    completion_tokens = int(getattr(usage, "completion_tokens", 0) or 0)
+
+    data = json.loads(raw_resp)
+    choice = (data.get("choices") or [{}])[0]
+    message = choice.get("message") or {}
+    content = message.get("content") or ""
+    usage = data.get("usage") or {}
+    prompt_tokens = int(usage.get("prompt_tokens") or 0)
+    completion_tokens = int(usage.get("completion_tokens") or 0)
     return content, elapsed_ms, prompt_tokens, completion_tokens
 
 
@@ -69,6 +116,7 @@ def evaluate_scenario(
         scenario.request,
         metrics=scenario.metrics,
         active_context=scenario.active_context,
+        metric_summaries=scenario.metric_summaries or None,
     )
 
     if gold_only:
@@ -156,18 +204,24 @@ def summarize(rows: list[dict[str, Any]], label: str, model: str) -> dict[str, A
 def main() -> int:
     parser = argparse.ArgumentParser(description="Run runes-bench against a model or verify gold diffs")
     parser.add_argument("--gold-check", action="store_true", help="Verify all scenario gold_diffs against TS verify-cli.ts")
-    parser.add_argument("--model", default=os.environ.get("RUNES_BASE_MODEL", "accounts/fireworks/models/qwen3-4b"))
+    parser.add_argument("--model", default=os.environ.get("RUNES_BASE_MODEL", "accounts/fireworks/models/muse-glimmer-30b"))
     parser.add_argument("--label", default="run")
     parser.add_argument("--base-url", default=os.environ.get("RUNES_MODEL_BASE_URL", "https://api.fireworks.ai/inference/v1"))
-    parser.add_argument("--api-key", default=os.environ.get("FIREWORKS_API_KEY", os.environ.get("RUNES_MODEL_API_KEY", "")))
+    parser.add_argument(
+        "--api-key",
+        default=os.environ.get("FIREWORKS_API_KEY")
+        or os.environ.get("RUNES_MODEL_API_KEY")
+        or _load_framework_env_key(),
+    )
     parser.add_argument("--temperature", type=float, default=0.0)
     parser.add_argument("--max-tokens", type=int, default=1400)
     parser.add_argument("--limit", type=int, default=0, help="Optional max scenarios to run (0 = all)")
     parser.add_argument("--save", action="store_true", help="Save full JSON evidence to bench/results/")
     args = parser.parse_args()
 
-    if not args.gold_check and not args.api_key:
-        print("Error: set FIREWORKS_API_KEY (or --api-key) or pass --gold-check", file=sys.stderr)
+    is_custom_self_hosted = "fireworks.ai" not in args.base_url.lower()
+    if not args.gold_check and not args.api_key and not is_custom_self_hosted:
+        print("Error: set FIREWORKS_API_KEY (or --api-key), or use a self-hosted --base-url, or pass --gold-check", file=sys.stderr)
         return 2
 
     scenarios = RUNES_BENCH_SCENARIOS[: args.limit] if args.limit > 0 else RUNES_BENCH_SCENARIOS
