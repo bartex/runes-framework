@@ -23,13 +23,19 @@ Upgrade reminders emitted by this project's installed Next.js CLI during `next d
 - Text is ink (`--r-text`). Build hierarchy with size and weight; `--r-text-muted` is only for
   axis ticks, placeholders and quiet helper labels. Status uses a coloured dot next to black text.
 - Field names are sentence case `text-xs`, values bold. Full labels, no abbreviations.
-- Panels use `.panel` and `--r-radius`; small controls use `--r-radius-control`. No decorative
-  accent lines.
-- Reuse the classes in `globals.css`: `btn btn--primary | btn--ghost | btn--quiet | btn--sm`,
-  `input`, `field-label`, `chip`, `tag`, `dot`, `data-table`, `nav-item`, `popover`, `num`.
+- Cards use `--r-radius` (plus the `shadow-xs` from `cardClass`); small controls use
+  `--r-radius-control`. No decorative accent lines.
+- Build UI from the shadcn-style primitives in `src/components/ui/` (Button, Card, Badge, Input,
+  Label, Select, Table, Dialog, AlertDialog, Tabs, Switch, Separator, Popover, Sheet). They are
+  Tailwind utilities over the live `--r-*`/`--brand-*` tokens via the `@theme inline` colour
+  aliases (`bg-surface`, `border-border`, `text-muted-foreground`, `bg-primary`, soft tones).
+- `RunesBar.tsx` still uses the legacy classes in `globals.css` (`btn btn--primary |
+  btn--ghost | btn--quiet | btn--sm`, `dot`, `num`, `popover`, `nav-item`, `scroll-thin`); keep
+  them in sync with the Button primitive look.
 
 ## Shared helpers
 
+- `src/lib/ui/cn.ts`: `cn` joins truthy class-name parts.
 - `src/lib/ui/theme.ts`: `themeToCssVars`, `canvasRowHeight`, `prefersDarkScheme`, `humanize`,
   `SEVERITY_TONE`, `STATUS_TONE`, `seriesColor`.
 - `src/lib/ui/records.ts`: `recordLabel`, `labelForRecordId` for showing a record by name.
@@ -37,4 +43,5 @@ Upgrade reminders emitted by this project's installed Next.js CLI during `next d
 - `src/lib/ui/drafts.ts`: draft reducer and helpers for form state preservation.
 - `src/lib/ui/dom-inspector.ts`: `inspectDomTree(root)` scans `[data-rune-id]` nodes and
   `formatDomSummary(nodes)` renders the compact `LIVE DOM TREE` prompt section.
+- `src/components/ui/card.tsx`: `cardClass` is the shared card surface for block surfaces.
 - `src/components/runes/blocks/BlockHeader.tsx`: title, caption and aside of every block.

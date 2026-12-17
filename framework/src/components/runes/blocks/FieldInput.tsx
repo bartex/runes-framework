@@ -1,12 +1,14 @@
 "use client";
 
+import { useId } from "react";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { Select, type SelectOption } from "@/components/ui/select";
+import { Switch } from "@/components/ui/switch";
 import type { FieldDef, Scalar } from "@/lib/runes/schema";
 import { humanize } from "@/lib/ui/theme";
 
-export interface FieldOption {
-  value: string;
-  label: string;
-}
+export type FieldOption = SelectOption;
 
 interface FieldInputProps {
   field: FieldDef;
@@ -16,6 +18,12 @@ interface FieldInputProps {
   invalid?: boolean;
 }
 
+interface FieldControlProps extends FieldInputProps {
+  id: string;
+}
+
+const EMPTY_OPTION: SelectOption = { value: "", label: "Select" };
+
 function toDateTimeLocal(value: Scalar | undefined): string {
   if (typeof value !== "string") {
     return "";
@@ -24,52 +32,45 @@ function toDateTimeLocal(value: Scalar | undefined): string {
   return value.slice(0, 16);
 }
 
-function FieldControl({ field, value, onChange, options, invalid }: FieldInputProps) {
+function FieldControl({ id, field, value, onChange, options, invalid }: FieldControlProps) {
   const ariaInvalid = invalid === true ? "true" : undefined;
 
   if (field.type === "enum") {
     const enumValues = field.enumValues ?? [];
+    const enumOptions = [
+      EMPTY_OPTION,
+      ...enumValues.map((option) => ({ value: option, label: humanize(option) })),
+    ];
 
     return (
-      <select
-        className="input"
-        aria-invalid={ariaInvalid}
+      <Select
+        id={id}
+        options={enumOptions}
         value={typeof value === "string" ? value : ""}
-        onChange={(event) => onChange(event.target.value)}
-      >
-        <option value="">Select</option>
-        {enumValues.map((option) => (
-          <option key={option} value={option}>
-            {humanize(option)}
-          </option>
-        ))}
-      </select>
+        invalid={invalid === true}
+        onValueChange={(next) => onChange(next)}
+      />
     );
   }
 
   if (field.type === "reference") {
     return (
-      <select
-        className="input"
-        aria-invalid={ariaInvalid}
+      <Select
+        id={id}
+        options={[EMPTY_OPTION, ...(options ?? [])]}
         value={typeof value === "string" ? value : ""}
-        onChange={(event) => onChange(event.target.value)}
-      >
-        <option value="">Select</option>
-        {(options ?? []).map((option) => (
-          <option key={option.value} value={option.value}>
-            {option.label}
-          </option>
-        ))}
-      </select>
+        invalid={invalid === true}
+        onValueChange={(next) => onChange(next)}
+      />
     );
   }
 
   if (field.type === "number") {
     return (
-      <input
+      <Input
+        id={id}
         type="number"
-        className="input num"
+        className="num"
         aria-invalid={ariaInvalid}
         value={typeof value === "number" ? value : ""}
         onChange={(event) => {
@@ -82,9 +83,9 @@ function FieldControl({ field, value, onChange, options, invalid }: FieldInputPr
 
   if (field.type === "datetime") {
     return (
-      <input
+      <Input
+        id={id}
         type="datetime-local"
-        className="input"
         aria-invalid={ariaInvalid}
         value={toDateTimeLocal(value)}
         onChange={(event) => {
@@ -102,9 +103,9 @@ function FieldControl({ field, value, onChange, options, invalid }: FieldInputPr
   }
 
   return (
-    <input
+    <Input
+      id={id}
       type="text"
-      className="input"
       aria-invalid={ariaInvalid}
       value={typeof value === "string" ? value : ""}
       onChange={(event) => onChange(event.target.value)}
@@ -114,28 +115,28 @@ function FieldControl({ field, value, onChange, options, invalid }: FieldInputPr
 
 export function FieldInput(props: FieldInputProps) {
   const { field, value, onChange } = props;
+  const controlId = useId();
 
   if (field.type === "boolean") {
     return (
-      <label className="flex items-center gap-2 text-xs font-semibold">
-        <input
-          type="checkbox"
-          className="h-4 w-4 accent-[var(--r-accent)]"
+      <div className="flex items-center gap-2">
+        <Switch
+          id={controlId}
           checked={value === true}
-          onChange={(event) => onChange(event.target.checked)}
+          onCheckedChange={(checked) => onChange(checked)}
         />
-        {field.label}
-      </label>
+        <Label htmlFor={controlId}>{field.label}</Label>
+      </div>
     );
   }
 
   return (
-    <label className="field-label">
-      <span>
+    <div className="flex flex-col gap-1">
+      <Label htmlFor={controlId}>
         {field.label}
         {field.required ? <span aria-hidden="true"> *</span> : null}
-      </span>
-      <FieldControl {...props} />
-    </label>
+      </Label>
+      <FieldControl {...props} id={controlId} />
+    </div>
   );
 }

@@ -2,6 +2,8 @@
 
 import { PanelLeftClose, PanelLeftOpen } from "lucide-react";
 import { useState } from "react";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
 import type { NavItem, StoredRecord } from "@/lib/runes/schema";
 import { navIcon } from "@/lib/ui/icons";
 import { RuneSurface } from "./RuneSurface";
@@ -80,15 +82,16 @@ function IconRail({
       kind="shell"
       className="flex w-14 shrink-0 flex-col items-center gap-1 py-2"
     >
-      <button
-        type="button"
+      <Button
+        variant="ghost"
+        size="sm"
         aria-label="Expand navigation"
         title="Expand navigation"
-        className="btn btn--quiet mb-2 px-2"
+        className="mb-2 px-2"
         onClick={onExpand}
       >
         <PanelLeftOpen size={ICON_SIZE} />
-      </button>
+      </Button>
       {items.map((item) => {
         const Icon = navIcon(item.icon);
         const active = isActiveItem(item, activeView);
@@ -150,15 +153,16 @@ export function SideNav({ activeView, onSelect }: SideNavProps) {
       <div className="mb-2 flex h-6 items-center justify-between px-2.5">
         <span className="text-[11px] text-[var(--r-text-muted)]">Navigation</span>
         {canCollapse ? (
-          <button
-            type="button"
+          <Button
+            variant="ghost"
+            size="sm"
             aria-label="Collapse navigation"
             title="Collapse navigation"
-            className="btn btn--quiet btn--sm px-1.5"
+            className="px-1.5"
             onClick={() => setExpandedByUser(false)}
           >
             <PanelLeftClose size={14} />
-          </button>
+          </Button>
         ) : null}
       </div>
 
@@ -184,9 +188,12 @@ export function SideNav({ activeView, onSelect }: SideNavProps) {
                 <Icon size={ICON_SIZE} strokeWidth={active ? 2.2 : 1.8} />
                 <span className="flex-1 truncate">{item.label}</span>
                 {badge === null || badge === 0 ? null : (
-                  <span className="num min-w-5 rounded-full bg-[var(--r-text)] px-1.5 text-center text-[11px] leading-5 font-bold text-[var(--r-surface)]">
+                  <Badge
+                    variant="default"
+                    className="num min-w-5 justify-center rounded-full px-1.5"
+                  >
                     {badge}
-                  </span>
+                  </Badge>
                 )}
               </button>
             </RuneSurface>

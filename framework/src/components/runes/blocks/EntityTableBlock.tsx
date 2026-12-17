@@ -1,6 +1,17 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useMemo, useState } from "react";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import { Dialog } from "@/components/ui/dialog";
+import {
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from "@/components/ui/table";
 import type {
   ActionDef,
   AppGraph,
@@ -78,57 +89,57 @@ export function EntityTableBlock({ block }: EntityTableBlockProps) {
         caption={`${rows.length} ${rows.length === 1 ? "record" : "records"}`}
       />
 
-      <div className="scroll-thin min-h-0 flex-1 overflow-auto">
-        {rows.length === 0 ? (
-          <div className="flex h-full min-h-20 items-center justify-center rounded-[var(--r-radius-control)] border border-dashed border-[var(--r-border)] text-xs">
-            No {entity.label.toLowerCase()} records yet
-          </div>
-        ) : (
-          <table className="data-table">
-            <thead>
-              <tr>
-                {columnFields.map((field) => (
-                  <th key={field.id}>{field.label}</th>
-                ))}
-                {entityActions.length === 0 ? null : <th className="text-right">Actions</th>}
-              </tr>
-            </thead>
-            <tbody>
-              {rows.map((record) => (
-                <tr key={record.id}>
-                  {columnFields.map((field) => (
-                    <td key={field.id} className="max-w-0 truncate">
-                      <Cell
-                        field={field}
-                        value={record.data[field.id]}
-                        graph={graph}
-                        records={records}
-                      />
-                    </td>
-                  ))}
-                  {entityActions.length === 0 ? null : (
-                    <td>
-                      <div className="flex justify-end gap-1.5">
-                        {entityActions.map((action) => (
-                          <button
-                            key={action.id}
-                            type="button"
-                            data-rune-id={`action_${action.id}`}
-                            className="btn btn--ghost btn--sm"
-                            onClick={() => setModal({ action, record })}
-                          >
-                            {action.label}
-                          </button>
-                        ))}
-                      </div>
-                    </td>
-                  )}
-                </tr>
+      {rows.length === 0 ? (
+        <div className="flex h-full min-h-20 items-center justify-center rounded-[var(--r-radius-control)] border border-dashed border-border text-xs text-muted-foreground">
+          No {entity.label.toLowerCase()} records yet
+        </div>
+      ) : (
+        <Table wrapperClassName="min-h-0 flex-1">
+          <TableHeader>
+            <TableRow className="hover:bg-transparent">
+              {columnFields.map((field) => (
+                <TableHead key={field.id}>{field.label}</TableHead>
               ))}
-            </tbody>
-          </table>
-        )}
-      </div>
+              {entityActions.length === 0 ? null : (
+                <TableHead className="text-right">Actions</TableHead>
+              )}
+            </TableRow>
+          </TableHeader>
+          <TableBody>
+            {rows.map((record) => (
+              <TableRow key={record.id}>
+                {columnFields.map((field) => (
+                  <TableCell key={field.id} className="max-w-0 truncate">
+                    <Cell
+                      field={field}
+                      value={record.data[field.id]}
+                      graph={graph}
+                      records={records}
+                    />
+                  </TableCell>
+                ))}
+                {entityActions.length === 0 ? null : (
+                  <TableCell>
+                    <div className="flex justify-end gap-1.5">
+                      {entityActions.map((action) => (
+                        <Button
+                          key={action.id}
+                          variant="outline"
+                          size="sm"
+                          data-rune-id={`action_${action.id}`}
+                          onClick={() => setModal({ action, record })}
+                        >
+                          {action.label}
+                        </Button>
+                      ))}
+                    </div>
+                  </TableCell>
+                )}
+              </TableRow>
+            ))}
+          </TableBody>
+        </Table>
+      )}
 
       {modal === null ? null : (
         <ActionModal
@@ -187,10 +198,10 @@ function Cell({
     const tone = STATUS_TONE[String(value)];
 
     return (
-      <span className="tag">
+      <Badge variant="secondary">
         {tone === undefined ? null : <span className="dot" style={{ background: tone }} />}
         {humanize(String(value))}
-      </span>
+      </Badge>
     );
   }
 
@@ -264,18 +275,6 @@ function ActionModal({ entity, action, record, options, onClose }: ActionModalPr
   const values: RecordData = drafts[draftKey]?.values ?? {};
   const fields = modalFields(entity, action);
 
-  useEffect(() => {
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape") {
-        onClose();
-      }
-    };
-
-    window.addEventListener("keydown", onKeyDown);
-
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, [onClose]);
-
   const submit = async () => {
     if (submitting) {
       return;
@@ -299,61 +298,48 @@ function ActionModal({ entity, action, record, options, onClose }: ActionModalPr
   };
 
   return (
-    <div
-      className="fixed inset-0 z-40 flex items-center justify-center bg-[color-mix(in_srgb,var(--r-text)_28%,transparent)] p-6"
-      onClick={onClose}
+    <Dialog
+      open={true}
+      onClose={onClose}
+      title={action.label}
+      description={recordLabel(record)}
+      className="flex flex-col gap-4"
     >
-      <div
-        role="dialog"
-        aria-modal="true"
-        aria-label={action.label}
-        className="popover w-full max-w-md p-5"
-        onClick={(event) => event.stopPropagation()}
-      >
-        <h2 className="text-base leading-tight">{action.label}</h2>
-        <p className="mt-1 mb-4 text-xs">{recordLabel(record)}</p>
-
-        {fields.length === 0 ? (
-          <p className="text-xs">No input needed for this action.</p>
-        ) : (
-          <div className="flex flex-col gap-3">
-            {fields.map((field) => (
-              <FieldInput
-                key={field.id}
-                field={field}
-                value={values[field.id]}
-                options={options.get(field.id)}
-                invalid={error?.fields.includes(field.id) === true}
-                onChange={(value: Scalar) => setDraft(draftKey, entity.id, field.id, value)}
-              />
-            ))}
-          </div>
-        )}
-
-        {error === null ? null : (
-          <p
-            role="alert"
-            className="mt-4 flex items-start gap-2 rounded-[var(--r-radius-control)] bg-[var(--r-danger-soft)] px-3 py-2 text-xs font-semibold"
-          >
-            <span className="dot mt-1" style={{ background: "var(--r-danger)" }} />
-            {error.message}
-          </p>
-        )}
-
-        <div className="mt-5 flex justify-end gap-2">
-          <button type="button" className="btn btn--ghost" onClick={onClose}>
-            Cancel
-          </button>
-          <button
-            type="button"
-            disabled={submitting}
-            className="btn btn--primary"
-            onClick={() => void submit()}
-          >
-            {submitting ? "…" : action.label}
-          </button>
+      {fields.length === 0 ? (
+        <p className="text-xs text-muted-foreground">No input needed for this action.</p>
+      ) : (
+        <div className="flex flex-col gap-3">
+          {fields.map((field) => (
+            <FieldInput
+              key={field.id}
+              field={field}
+              value={values[field.id]}
+              options={options.get(field.id)}
+              invalid={error?.fields.includes(field.id) === true}
+              onChange={(value: Scalar) => setDraft(draftKey, entity.id, field.id, value)}
+            />
+          ))}
         </div>
+      )}
+
+      {error === null ? null : (
+        <p
+          role="alert"
+          className="flex items-start gap-2 rounded-[var(--r-radius-control)] bg-danger-soft px-3 py-2 text-xs font-semibold"
+        >
+          <span className="dot mt-1" style={{ background: "var(--r-danger)" }} />
+          {error.message}
+        </p>
+      )}
+
+      <div className="mt-1 flex justify-end gap-2">
+        <Button variant="outline" onClick={onClose}>
+          Cancel
+        </Button>
+        <Button variant="default" disabled={submitting} onClick={() => void submit()}>
+          {submitting ? "…" : action.label}
+        </Button>
       </div>
-    </div>
+    </Dialog>
   );
 }

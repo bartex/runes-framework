@@ -1,6 +1,8 @@
 "use client";
 
 import { ChevronRight, RotateCcw, ScanSearch } from "lucide-react";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
 import type { HostingMode } from "@/lib/compile/model-router";
 import { HOSTING_INFO } from "@/lib/ui/runes-bar";
 import { RuneSurface } from "./RuneSurface";
@@ -21,6 +23,8 @@ const HOSTING_TONE: Record<HostingMode, string> = {
   "self-hosted": "var(--brand-ok)",
   "offline-preset": "var(--brand-warn)",
 };
+
+const HEADER_BADGE_CLASSES = "h-[22px] px-2 border-[var(--brand-line)] bg-[var(--brand-surface)]";
 
 export function Header({
   viewLabel,
@@ -57,44 +61,34 @@ export function Header({
 
       <div data-rune-ignore-inspect="" className="ml-auto flex min-w-0 items-center gap-2">
         {draftNotice === null ? null : (
-          <span role="status" className="chip border-[var(--brand-line)] bg-[var(--brand-surface)]">
+          <Badge role="status" variant="outline" className={HEADER_BADGE_CLASSES}>
             <span className="dot" style={{ background: "var(--brand-ok)" }} />
             {draftNotice}
-          </span>
+          </Badge>
         )}
 
-        <span
-          className="chip border-[var(--brand-line)] bg-[var(--brand-surface)]"
+        <Badge
+          variant="outline"
+          className={HEADER_BADGE_CLASSES}
           title={HOSTING_INFO[hostingMode].description}
         >
           <span className="dot" style={{ background: HOSTING_TONE[hostingMode] }} />
           {HOSTING_INFO[hostingMode].label}
-        </span>
+        </Badge>
 
-        <button
-          type="button"
+        <Button
+          variant={inspectMode ? "default" : "outline"}
           aria-pressed={inspectMode}
           onClick={onToggleInspect}
-          className={[
-            "btn",
-            inspectMode
-              ? "border-transparent bg-[var(--brand-deep)] text-white"
-              : "border-[var(--brand-line-strong)] bg-[var(--brand-surface)] text-[var(--brand-ink)] hover:border-[var(--brand-deep)]",
-          ].join(" ")}
         >
           <ScanSearch size={14} />
           Inspect
-        </button>
+        </Button>
 
-        <button
-          type="button"
-          disabled={busy}
-          onClick={onReset}
-          className="btn border-[var(--brand-line-strong)] bg-[var(--brand-surface)] text-[var(--brand-ink)] hover:border-[var(--brand-deep)]"
-        >
+        <Button variant="outline" disabled={busy} onClick={onReset}>
           <RotateCcw size={14} />
           Reset demo
-        </button>
+        </Button>
       </div>
     </RuneSurface>
   );

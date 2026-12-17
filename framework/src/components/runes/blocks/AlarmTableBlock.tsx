@@ -1,6 +1,16 @@
 "use client";
 
 import { useState } from "react";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import {
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from "@/components/ui/table";
 import type { DashboardBlockDef, StoredRecord } from "@/lib/runes/schema";
 import { labelForRecordId } from "@/lib/ui/records";
 import { humanize, SEVERITY_TONE, STATUS_TONE } from "@/lib/ui/theme";
@@ -84,92 +94,90 @@ export function AlarmTableBlock({ block }: AlarmTableBlockProps) {
     <div className="flex h-full flex-col">
       <BlockHeader title={block.title} caption={`${openCount} open of ${alarms.length}`} />
 
-      <div className="scroll-thin min-h-0 flex-1 overflow-auto">
-        <table className="data-table">
-          <thead>
-            <tr>
-              <th>Severity</th>
-              <th>Alarm</th>
-              <th className="text-right">Value / limit</th>
-              <th>Status</th>
-              <th className="text-right">Actions</th>
-            </tr>
-          </thead>
-          <tbody>
-            {alarms.map((alarm) => {
-              const severity = String(alarm.data.severity ?? "info");
-              const status = String(alarm.data.status ?? "open");
-              const rowError = error?.recordId === alarm.id ? error.message : null;
-              const assetName = labelForRecordId(records, String(alarm.data.asset_id ?? ""));
+      <Table wrapperClassName="min-h-0 flex-1">
+        <TableHeader>
+          <TableRow className="hover:bg-transparent">
+            <TableHead>Severity</TableHead>
+            <TableHead>Alarm</TableHead>
+            <TableHead className="text-right">Value / limit</TableHead>
+            <TableHead>Status</TableHead>
+            <TableHead className="text-right">Actions</TableHead>
+          </TableRow>
+        </TableHeader>
+        <TableBody>
+          {alarms.map((alarm) => {
+            const severity = String(alarm.data.severity ?? "info");
+            const status = String(alarm.data.status ?? "open");
+            const rowError = error?.recordId === alarm.id ? error.message : null;
+            const assetName = labelForRecordId(records, String(alarm.data.asset_id ?? ""));
 
-              return (
-                <tr key={alarm.id}>
-                  <td className="whitespace-nowrap">
-                    <span className="flex items-center gap-2 font-semibold">
-                      <span
-                        className="dot"
-                        style={{ background: SEVERITY_TONE[severity] ?? "var(--r-text-muted)" }}
-                      />
-                      {humanize(severity)}
-                    </span>
-                  </td>
-                  <td className="w-full max-w-0">
-                    <p className="truncate font-bold">{String(alarm.data.title ?? alarm.id)}</p>
-                    <p className="truncate text-xs">
-                      {assetName}, raised {formatRaised(raisedAt(alarm))}
+            return (
+              <TableRow key={alarm.id}>
+                <TableCell className="whitespace-nowrap">
+                  <span className="flex items-center gap-2 font-semibold">
+                    <span
+                      className="dot"
+                      style={{ background: SEVERITY_TONE[severity] ?? "var(--r-text-muted)" }}
+                    />
+                    {humanize(severity)}
+                  </span>
+                </TableCell>
+                <TableCell className="w-full max-w-0">
+                  <p className="truncate font-bold">{String(alarm.data.title ?? alarm.id)}</p>
+                  <p className="truncate text-xs">
+                    {assetName}, raised {formatRaised(raisedAt(alarm))}
+                  </p>
+                  {rowError === null ? null : (
+                    <p className="mt-1 flex items-center gap-1.5 text-xs font-semibold">
+                      <span className="dot" style={{ background: "var(--r-danger)" }} />
+                      {rowError}
                     </p>
-                    {rowError === null ? null : (
-                      <p className="mt-1 flex items-center gap-1.5 text-xs font-semibold">
-                        <span className="dot" style={{ background: "var(--r-danger)" }} />
-                        {rowError}
-                      </p>
-                    )}
-                  </td>
-                  <td className="num whitespace-nowrap text-right">
-                    <span className="font-bold">{String(alarm.data.value ?? "-")}</span>
-                    <span> / {String(alarm.data.threshold ?? "-")}</span>
-                  </td>
-                  <td className="whitespace-nowrap">
-                    <span className="tag">
-                      <span
-                        className="dot"
-                        style={{ background: STATUS_TONE[status] ?? "var(--r-text-muted)" }}
-                      />
-                      {humanize(status)}
-                    </span>
-                  </td>
-                  <td>
-                    <div className="flex justify-end gap-1.5">
-                      {transitions.map((action) => (
-                        <button
-                          key={action.id}
-                          type="button"
-                          data-rune-id={`action_${action.id}`}
-                          disabled={pendingId === alarm.id}
-                          className="btn btn--ghost btn--sm"
-                          onClick={() => void runRowAction(action.id, alarm.id)}
-                        >
-                          {action.label}
-                        </button>
-                      ))}
-                      <button
-                        type="button"
-                        className="btn btn--quiet btn--sm"
-                        title="Use this alarm as context in the runes bar"
-                        onClick={() =>
-                          evolveFrom(alarm.id, entityId, String(alarm.data.title ?? alarm.id))
-                        }
+                  )}
+                </TableCell>
+                <TableCell className="num whitespace-nowrap text-right">
+                  <span className="font-bold">{String(alarm.data.value ?? "-")}</span>
+                  <span> / {String(alarm.data.threshold ?? "-")}</span>
+                </TableCell>
+                <TableCell className="whitespace-nowrap">
+                  <Badge variant="secondary">
+                    <span
+                      className="dot"
+                      style={{ background: STATUS_TONE[status] ?? "var(--r-text-muted)" }}
+                    />
+                    {humanize(status)}
+                  </Badge>
+                </TableCell>
+                <TableCell>
+                  <div className="flex justify-end gap-1.5">
+                    {transitions.map((action) => (
+                      <Button
+                        key={action.id}
+                        variant="outline"
+                        size="sm"
+                        data-rune-id={`action_${action.id}`}
+                        disabled={pendingId === alarm.id}
+                        onClick={() => void runRowAction(action.id, alarm.id)}
                       >
-                        Evolve
-                      </button>
-                    </div>
-                  </td>
-                </tr>
-              );
-            })}
-          </tbody>
-        </table>
-      </div>
+                        {action.label}
+                      </Button>
+                    ))}
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      title="Use this alarm as context in the runes bar"
+                      onClick={() =>
+                        evolveFrom(alarm.id, entityId, String(alarm.data.title ?? alarm.id))
+                      }
+                    >
+                      Evolve
+                    </Button>
+                  </div>
+                </TableCell>
+              </TableRow>
+            );
+          })}
+        </TableBody>
+      </Table>
     </div>
   );
 }

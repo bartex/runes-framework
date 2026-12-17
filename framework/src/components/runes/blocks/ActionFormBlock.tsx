@@ -1,6 +1,9 @@
 "use client";
 
 import { useState } from "react";
+import { Button } from "@/components/ui/button";
+import { Label } from "@/components/ui/label";
+import { Select } from "@/components/ui/select";
 import type { DashboardBlockDef, RecordData, Scalar, StoredRecord } from "@/lib/runes/schema";
 import { draftPayload, formDraftKey } from "@/lib/ui/drafts";
 import { recordLabel } from "@/lib/ui/records";
@@ -102,21 +105,18 @@ export function ActionFormBlock({ block }: ActionFormBlockProps) {
       <BlockHeader title={block.title} />
 
       {needsRecord ? (
-        <label className="field-label">
-          {entity.label}
-          <select
-            className="input"
+        <div className="flex flex-col gap-1">
+          <Label htmlFor={`${formKey}_target`}>{entity.label}</Label>
+          <Select
+            id={`${formKey}_target`}
             value={targetRecordId}
-            onChange={(event) => setTargetRecordId(event.target.value)}
-          >
-            <option value="">Choose a {entity.label.toLowerCase()}</option>
-            {targetRecords.map((record) => (
-              <option key={record.id} value={record.id}>
-                {recordLabel(record)}
-              </option>
-            ))}
-          </select>
-        </label>
+            options={[
+              { value: "", label: `Choose a ${entity.label.toLowerCase()}` },
+              ...targetRecords.map((record) => ({ value: record.id, label: recordLabel(record) })),
+            ]}
+            onValueChange={setTargetRecordId}
+          />
+        </div>
       ) : null}
 
       <div className="grid grid-cols-1 gap-3 @sm:grid-cols-2">
@@ -135,7 +135,7 @@ export function ActionFormBlock({ block }: ActionFormBlockProps) {
       {error === null ? null : (
         <p
           role="alert"
-          className="flex items-start gap-2 rounded-[var(--r-radius-control)] bg-[var(--r-danger-soft)] px-3 py-2 text-xs font-semibold"
+          className="flex items-start gap-2 rounded-[var(--r-radius-control)] bg-danger-soft px-3 py-2 text-xs font-semibold"
         >
           <span className="dot mt-1" style={{ background: "var(--r-danger)" }} />
           {error.message}
@@ -145,7 +145,7 @@ export function ActionFormBlock({ block }: ActionFormBlockProps) {
       {notice === null ? null : (
         <p
           role="status"
-          className="flex items-center gap-2 rounded-[var(--r-radius-control)] bg-[var(--r-success-soft)] px-3 py-2 text-xs font-semibold"
+          className="flex items-center gap-2 rounded-[var(--r-radius-control)] bg-success-soft px-3 py-2 text-xs font-semibold"
         >
           <span className="dot" style={{ background: "var(--r-success)" }} />
           {notice}
@@ -156,14 +156,14 @@ export function ActionFormBlock({ block }: ActionFormBlockProps) {
         <span className="text-xs">
           {Object.keys(payload).length === 0 ? "" : "Draft is kept while the app changes"}
         </span>
-        <button
+        <Button
           type="submit"
+          variant="default"
           disabled={submitting || missingTarget}
           title={missingTarget ? `Choose a ${entity.label.toLowerCase()} first` : undefined}
-          className="btn btn--primary"
         >
           {submitting ? "…" : action.label}
-        </button>
+        </Button>
       </div>
     </form>
   );

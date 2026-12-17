@@ -282,7 +282,7 @@ export function TimeseriesBlock({ block }: TimeseriesBlockProps) {
 
           {hover === null ? null : (
             <div
-              className="popover pointer-events-none absolute top-1 z-10 -translate-x-1/2 px-2.5 py-2 text-xs"
+              className="pointer-events-none absolute top-1 z-10 -translate-x-1/2 rounded-[var(--r-radius-control)] border border-border bg-surface px-2.5 py-2 text-xs shadow-[0_10px_28px_-10px_color-mix(in_srgb,var(--r-text)_30%,transparent)]"
               style={{ left: tooltipLeft(hover.leftPercent) }}
             >
               <p className="mb-1 font-bold">{formatTime(timeline[hover.index]?.ts ?? "")}</p>

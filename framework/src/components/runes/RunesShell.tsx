@@ -1,9 +1,12 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from "react";
+import { Button } from "@/components/ui/button";
+import { cardClass } from "@/components/ui/card";
 import type { SessionResponse } from "@/lib/server/runtime-service";
 import type { CompileResult } from "@/lib/compile/types";
 import type { RecordData, Scalar } from "@/lib/runes/schema";
+import { cn } from "@/lib/ui/cn";
 import { draftsReducer, hasDraftContent, pruneDrafts } from "@/lib/ui/drafts";
 import { inspectDomTree } from "@/lib/ui/dom-inspector";
 import { prefersDarkScheme, themeToCssVars } from "@/lib/ui/theme";
@@ -449,17 +452,13 @@ export function RunesShell() {
         {banner === null ? null : (
           <div
             role="alert"
-            className="mx-3 mb-2 flex items-center gap-2 rounded-[var(--r-radius-control)] border border-[var(--r-border)] bg-[var(--r-danger-soft)] px-3 py-2 text-xs font-semibold"
+            className="mx-3 mb-2 flex items-center gap-2 rounded-[var(--r-radius-control)] border border-border bg-danger-soft px-3 py-2 text-xs font-semibold"
           >
             <span className="dot" style={{ background: "var(--r-danger)" }} />
             <span className="flex-1">{banner}</span>
-            <button
-              type="button"
-              className="btn btn--quiet btn--sm"
-              onClick={() => setBanner(null)}
-            >
+            <Button variant="ghost" size="sm" onClick={() => setBanner(null)}>
               Dismiss
-            </button>
+            </Button>
           </div>
         )}
 
@@ -467,7 +466,9 @@ export function RunesShell() {
           <SideNav activeView={activeView} onSelect={setActiveView} />
 
           <main className={`min-w-0 flex-1 pb-3 ${sidebarOnRight ? "pl-3" : "pr-3"}`}>
-            <div className="page-card scroll-thin h-full overflow-y-auto p-[var(--r-pad)] pb-44">
+            <div
+              className={cn(cardClass, "scroll-thin h-full overflow-y-auto p-[var(--r-pad)] pb-44")}
+            >
               {entityView === undefined ? (
                 <DashboardCanvas />
               ) : (

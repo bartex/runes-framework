@@ -1,6 +1,8 @@
 "use client";
 
+import { cardClass } from "@/components/ui/card";
 import type { DashboardBlockDef } from "@/lib/runes/schema";
+import { cn } from "@/lib/ui/cn";
 import { canvasRowHeight } from "@/lib/ui/theme";
 import { RuneSurface } from "./RuneSurface";
 import { ActionFormBlock } from "./blocks/ActionFormBlock";
@@ -62,7 +64,10 @@ export function DashboardCanvas() {
             <RuneSurface
               runeId={`block_${block.id}`}
               kind="block"
-              className="panel h-full w-full overflow-hidden p-[var(--r-pad)] transition-[border-color,box-shadow] duration-300"
+              className={cn(
+                cardClass,
+                "h-full w-full overflow-hidden p-[var(--r-pad)] transition-[border-color,box-shadow] duration-300",
+              )}
             >
               <BlockBody block={block} />
             </RuneSurface>
