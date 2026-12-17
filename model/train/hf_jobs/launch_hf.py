@@ -26,12 +26,30 @@ DATASET_OUT_DIR = MODEL_ROOT / "dataset" / "out"
 BASE_MODEL = "meta-models/Muse-Glimmer-30B"
 DATASET_REPO = "bartdarebel/runes-1-dataset"
 OUTPUT_REPO = "bartdarebel/runes-1-30b"
+LORA_REPO = "bartdarebel/runes-1-30b-lora"
 TRAIN_FLAVOR = "h200"
 EVAL_FLAVOR = "h200"
 TRAIN_TIMEOUT = "5h"
 EVAL_TIMEOUT = "90m"
 SMOKE_TIMEOUT = "20m"
 SMOKE_STEPS = 5
+GRPO_TIMEOUT = "45m"
+GRPO_TRAIN_TIMEOUT = "60m"
+MERGE_TIMEOUT = "45m"
+GRPO_EPOCHS = 2
+GRPO_LR = 4e-6
+GRPO_BETA_KL = 0.04
+GRPO_CLIP_EPS = 0.2
+GRPO_GROUP_SIZE = 4
+GRPO_TEMPERATURE = 0.7
+GRPO_TOP_P = 0.95
+GRPO_MAX_NEW_TOKENS = 1024
+GRPO_BATCH_SIZE = 8
+EVAL_LABELS = {
+    "eval-base": "base",
+    "eval-sft": "sft",
+    "eval-grpo": "grpo",
+}
 TRAIN_EPOCHS = 2
 EFF_BATCH_SIZE = 16
 MICRO_BATCH_SIZE = 2
@@ -108,10 +126,32 @@ def parse_args() -> argparse.Namespace:
     mode.add_argument(
         "--eval-sft",
         action="store_true",
-        help="Submit Job 2: Runes-1 adapter on runes-bench",
+        help="Submit Job 2: Runes-1 SFT adapter on runes-bench",
     )
     mode.add_argument(
-        "--score", metavar="LABEL", help="Score HF eval results locally (base or sft)"
+        "--eval-grpo",
+        action="store_true",
+        help="Submit GRPO adapter eval on runes-bench",
+    )
+    mode.add_argument(
+        "--rollout-grpo",
+        action="store_true",
+        help="Submit Step 6: GRPO rollouts (G=4) on RLVR prompts",
+    )
+    mode.add_argument(
+        "--train-grpo",
+        action="store_true",
+        help="Submit Step 7: offline GRPO training + runes-bench eval in one job",
+    )
+    mode.add_argument(
+        "--merge-bf16",
+        action="store_true",
+        help="Submit Step 8: merge BF16 and publish private BF16 + LoRA repos",
+    )
+    mode.add_argument(
+        "--score",
+        metavar="LABEL",
+        help="Score HF eval results locally (base, sft or grpo)",
     )
     parser.add_argument(
         "--detach",
@@ -128,6 +168,16 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--micro-batch", type=int, default=MICRO_BATCH_SIZE)
     parser.add_argument("--max-steps", type=int, default=0)
     parser.add_argument("--max-new-tokens", type=int, default=MAX_NEW_TOKENS)
+    parser.add_argument(
+        "--adapter-subdir",
+        default="grpo",
+        help="Adapter subdir for --merge-bf16 ('' for SFT adapter at repo root)",
+    )
+    parser.add_argument(
+        "--compare-labels",
+        default="",
+        help="Comma-separated labels for the --score comparison table",
+    )
     parser.add_argument(
         "--results-file", default="", help="Local raw_outputs.jsonl for --score"
     )
@@ -332,22 +382,48 @@ def build_plan(args: argparse.Namespace) -> dict[str, Any]:
         0.16,
         20.0 / 60.0,
     )
+    job_rollout_grpo = job_block(
+        "runes-grpo-rollout",
+        TRAIN_FLAVOR,
+        train_price,
+        0.30,
+        0.50,
+        45.0 / 60.0,
+    )
+    job_train_grpo = job_block(
+        "runes-grpo-train",
+        TRAIN_FLAVOR,
+        train_price,
+        0.45,
+        0.85,
+        1.0,
+    )
+    job_merge_bf16 = job_block(
+        "runes-merge-bf16",
+        TRAIN_FLAVOR,
+        train_price,
+        0.30,
+        0.50,
+        45.0 / 60.0,
+    )
+    all_jobs = (
+        job0,
+        job1,
+        job2,
+        job_rollout_grpo,
+        job_train_grpo,
+        job_merge_bf16,
+    )
     low_total = round(
-        job0["estimated_cost_usd_range"][0]
-        + job1["estimated_cost_usd_range"][0]
-        + job2["estimated_cost_usd_range"][0],
+        sum(job["estimated_cost_usd_range"][0] for job in all_jobs),
         2,
     )
     high_total = round(
-        job0["estimated_cost_usd_range"][1]
-        + job1["estimated_cost_usd_range"][1]
-        + job2["estimated_cost_usd_range"][1],
+        sum(job["estimated_cost_usd_range"][1] for job in all_jobs),
         2,
     )
     ceiling_total = round(
-        job0["max_cost_usd_at_timeout"]
-        + job1["max_cost_usd_at_timeout"]
-        + job2["max_cost_usd_at_timeout"],
+        sum(job["max_cost_usd_at_timeout"] for job in all_jobs),
         2,
     )
 
@@ -399,6 +475,9 @@ def build_plan(args: argparse.Namespace) -> dict[str, Any]:
             "job_0_eval_base": job0,
             "job_1_train_sft": job1,
             "job_2_eval_sft": job2,
+            "job_3_rollout_grpo": job_rollout_grpo,
+            "job_4_train_grpo": job_train_grpo,
+            "job_5_merge_bf16": job_merge_bf16,
         },
         "total": {
             "estimated_usd_range": [low_total, high_total],
@@ -454,34 +533,37 @@ def job_command(action: str, args: argparse.Namespace) -> list[str]:
     if args.detach:
         base.append("--detach")
 
-    if action == "eval-base":
-        base.extend(
-            [
-                "--flavor",
-                EVAL_FLAVOR,
-                "--timeout",
-                EVAL_TIMEOUT,
-                "--name",
-                "runes-eval-base",
-                str(SCRIPT_DIR / "eval_bench_hf.py"),
-                "--base-model",
-                BASE_MODEL,
-                "--adapter",
-                "none",
-                "--label",
-                "base",
-                "--prompts-repo",
-                DATASET_REPO,
-                "--prompts-file",
-                "eval_bench_prompts.jsonl",
-                "--output-repo",
-                OUTPUT_REPO,
-                "--max-new-tokens",
-                str(args.max_new_tokens),
-                "--reasoning-strength",
-                REASONING_STRENGTH,
-            ]
-        )
+    if action in EVAL_LABELS:
+        label = EVAL_LABELS[action]
+        is_base = action == "eval-base"
+        command_args = [
+            "--flavor",
+            EVAL_FLAVOR,
+            "--timeout",
+            EVAL_TIMEOUT,
+            "--name",
+            f"runes-{action}",
+            str(SCRIPT_DIR / "eval_bench_hf.py"),
+            "--base-model",
+            BASE_MODEL,
+            "--adapter",
+            "none" if is_base else OUTPUT_REPO,
+            "--label",
+            label,
+            "--prompts-repo",
+            DATASET_REPO,
+            "--prompts-file",
+            "eval_bench_prompts.jsonl",
+            "--output-repo",
+            OUTPUT_REPO,
+            "--max-new-tokens",
+            str(args.max_new_tokens),
+            "--reasoning-strength",
+            REASONING_STRENGTH,
+        ]
+        if action == "eval-grpo":
+            command_args.extend(["--adapter-subdir", "grpo"])
+        base.extend(command_args)
         return base
 
     if action in ("train-sft", "smoke-sft"):
@@ -544,32 +626,130 @@ def job_command(action: str, args: argparse.Namespace) -> list[str]:
             )
         return base
 
-    if action == "eval-sft":
+    if action == "rollout-grpo":
         base.extend(
             [
                 "--flavor",
-                EVAL_FLAVOR,
+                TRAIN_FLAVOR,
                 "--timeout",
-                EVAL_TIMEOUT,
+                GRPO_TIMEOUT,
                 "--name",
-                "runes-eval-sft",
-                str(SCRIPT_DIR / "eval_bench_hf.py"),
+                "runes-grpo-rollout",
+                str(SCRIPT_DIR / "rollout_grpo_hf.py"),
                 "--base-model",
                 BASE_MODEL,
-                "--adapter",
+                "--adapter-repo",
                 OUTPUT_REPO,
-                "--label",
-                "sft",
-                "--prompts-repo",
+                "--adapter-subdir",
+                "",
+                "--dataset-repo",
                 DATASET_REPO,
                 "--prompts-file",
-                "eval_bench_prompts.jsonl",
+                "rlvr_prompts.jsonl",
                 "--output-repo",
-                OUTPUT_REPO,
+                DATASET_REPO,
+                "--output-repo-type",
+                "dataset",
+                "--output-subdir",
+                "grpo",
+                "--group-size",
+                str(GRPO_GROUP_SIZE),
+                "--temperature",
+                str(GRPO_TEMPERATURE),
+                "--top-p",
+                str(GRPO_TOP_P),
                 "--max-new-tokens",
-                str(args.max_new_tokens),
+                str(GRPO_MAX_NEW_TOKENS),
+                "--batch-size",
+                str(GRPO_BATCH_SIZE),
                 "--reasoning-strength",
                 REASONING_STRENGTH,
+            ]
+        )
+        return base
+
+    if action == "train-grpo":
+        base.extend(
+            [
+                "--flavor",
+                TRAIN_FLAVOR,
+                "--timeout",
+                GRPO_TRAIN_TIMEOUT,
+                "--name",
+                "runes-grpo-train",
+                str(SCRIPT_DIR / "train_grpo_hf.py"),
+                "--base-model",
+                BASE_MODEL,
+                "--adapter-repo",
+                OUTPUT_REPO,
+                "--adapter-subdir",
+                "",
+                "--dataset-repo",
+                DATASET_REPO,
+                "--dataset-file",
+                "grpo_scored.jsonl",
+                "--output-repo",
+                OUTPUT_REPO,
+                "--output-subdir",
+                "grpo",
+                "--lora-output-repo",
+                "",
+                "--learning-rate",
+                str(GRPO_LR),
+                "--epochs",
+                str(GRPO_EPOCHS),
+                "--eff-batch-size",
+                str(EFF_BATCH_SIZE),
+                "--micro-batch",
+                str(args.micro_batch),
+                "--max-length",
+                str(MAX_LENGTH),
+                "--warmup-ratio",
+                str(WARMUP_RATIO),
+                "--grad-clip",
+                "1.0",
+                "--beta-kl",
+                str(GRPO_BETA_KL),
+                "--clip-eps",
+                str(GRPO_CLIP_EPS),
+                "--reasoning-strength",
+                REASONING_STRENGTH,
+                "--eval-label",
+                EVAL_LABELS["eval-grpo"],
+                "--eval-prompts-file",
+                "eval_bench_prompts.jsonl",
+                "--eval-max-new-tokens",
+                str(args.max_new_tokens),
+            ]
+        )
+        if args.max_steps > 0:
+            base.extend(["--max-steps", str(args.max_steps)])
+        return base
+
+    if action == "merge-bf16":
+        base.extend(
+            [
+                "--flavor",
+                TRAIN_FLAVOR,
+                "--timeout",
+                MERGE_TIMEOUT,
+                "--name",
+                "runes-merge-bf16",
+                str(SCRIPT_DIR / "merge_publish_hf.py"),
+                "--base-model",
+                BASE_MODEL,
+                "--adapter-repo",
+                OUTPUT_REPO,
+                "--adapter-subdir",
+                args.adapter_subdir,
+                "--merged-repo",
+                OUTPUT_REPO,
+                "--lora-repo",
+                LORA_REPO,
+                "--work-dir",
+                "/tmp/merged",
+                "--max-shard-size",
+                "5GB",
             ]
         )
         return base
@@ -636,6 +816,10 @@ def submit_job(action: str, args: argparse.Namespace, plan: dict[str, Any]) -> i
         "smoke-sft": "job_smoke_sft",
         "train-sft": "job_1_train_sft",
         "eval-sft": "job_2_eval_sft",
+        "eval-grpo": "job_2_eval_sft",
+        "rollout-grpo": "job_3_rollout_grpo",
+        "train-grpo": "job_4_train_grpo",
+        "merge-bf16": "job_5_merge_bf16",
     }[action]
     job = plan["jobs"][job_key]
     low, high = job["estimated_cost_usd_range"]
@@ -669,6 +853,8 @@ def score_results(args: argparse.Namespace) -> int:
     ]
     if args.results_file:
         command.extend(["--results-file", args.results_file])
+    if args.compare_labels:
+        command.extend(["--compare-labels", args.compare_labels])
     completed = subprocess.run(command, check=False)
     return completed.returncode
 
@@ -691,6 +877,14 @@ def main() -> int:
         return submit_job("train-sft", args, plan)
     if args.eval_sft:
         return submit_job("eval-sft", args, plan)
+    if args.eval_grpo:
+        return submit_job("eval-grpo", args, plan)
+    if args.rollout_grpo:
+        return submit_job("rollout-grpo", args, plan)
+    if args.train_grpo:
+        return submit_job("train-grpo", args, plan)
+    if args.merge_bf16:
+        return submit_job("merge-bf16", args, plan)
     return 0
 
 

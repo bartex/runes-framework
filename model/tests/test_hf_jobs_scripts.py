@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import importlib.machinery
 import json
+import math
 import sys
 import tempfile
 import types
@@ -38,8 +39,12 @@ except ImportError:
     data_stub = install_stub(
         "torch.utils.data", {"DataLoader": object, "Dataset": object}
     )
+    nn_stub = install_stub("torch.nn", {"Parameter": object})
+    functional_stub = install_stub("torch.nn.functional", {})
     torch_stub.utils = utils_stub
     utils_stub.data = data_stub
+    torch_stub.nn = nn_stub
+    nn_stub.functional = functional_stub
 
 try:
     import huggingface_hub as real_huggingface_hub
@@ -50,7 +55,8 @@ except ImportError:
         {"HfApi": object, "hf_hub_download": lambda *args, **kwargs: None},
     )
     errors_stub = install_stub(
-        "huggingface_hub.errors", {"RepositoryNotFoundError": Exception}
+        "huggingface_hub.errors",
+        {"RepositoryNotFoundError": Exception, "EntryNotFoundError": Exception},
     )
     hub_stub.errors = errors_stub
 
@@ -86,7 +92,11 @@ except ImportError:
 
 import eval_bench_hf
 import launch_hf
+import merge_publish_hf
+import rollout_grpo_hf
 import score_bench_hf
+import score_grpo_local
+import train_grpo_hf
 import train_sft_hf
 
 HAS_SCHEDULER = (
@@ -94,6 +104,7 @@ HAS_SCHEDULER = (
     and real_transformers is not None
     and hasattr(real_transformers, "get_cosine_schedule_with_warmup")
 )
+HAS_TORCH = real_torch is not None
 
 
 def parse_train_args(argv: list[str]) -> object:
@@ -114,6 +125,26 @@ def parse_score_args(argv: list[str]) -> object:
 def parse_launch_args(argv: list[str]) -> object:
     with patch.object(sys, "argv", ["launch_hf.py", *argv]):
         return launch_hf.parse_args()
+
+
+def parse_rollout_args(argv: list[str]) -> object:
+    with patch.object(sys, "argv", ["rollout_grpo_hf.py", *argv]):
+        return rollout_grpo_hf.parse_args()
+
+
+def parse_score_grpo_args(argv: list[str]) -> object:
+    with patch.object(sys, "argv", ["score_grpo_local.py", *argv]):
+        return score_grpo_local.parse_args()
+
+
+def parse_train_grpo_args(argv: list[str]) -> object:
+    with patch.object(sys, "argv", ["train_grpo_hf.py", *argv]):
+        return train_grpo_hf.parse_args()
+
+
+def parse_merge_args(argv: list[str]) -> object:
+    with patch.object(sys, "argv", ["merge_publish_hf.py", *argv]):
+        return merge_publish_hf.parse_args()
 
 
 class FakeModel:
@@ -572,6 +603,625 @@ class LaunchScriptTests(unittest.TestCase):
         self.assertEqual(plan["training"]["micro_batch_size"], 2)
         self.assertEqual(plan["training"]["grad_accum"], 8)
         self.assertTrue(plan["total"]["fits_budget"])
+
+
+class FakeChatTokenizer:
+    def apply_chat_template(
+        self,
+        messages: list[dict[str, str]],
+        *,
+        tokenize: bool = False,
+        add_generation_prompt: bool = False,
+        reasoning_strength: str | None = None,
+    ) -> str:
+        base = "|".join(
+            message["content"] for message in messages if message["role"] != "assistant"
+        )
+        if add_generation_prompt:
+            return base
+        return f"{base}|A|{messages[-1]['content']}"
+
+    def __call__(self, text: str, add_special_tokens: bool = False) -> object:
+        return types.SimpleNamespace(input_ids=[ord(char) for char in text])
+
+
+class LaunchGrpoTests(unittest.TestCase):
+    def test_eval_labels_are_not_swapped(self) -> None:
+        with patch.object(
+            launch_hf.shutil, "which", return_value="/Users/bart/.local/bin/hf"
+        ):
+            base_cmd = launch_hf.job_command(
+                "eval-base", parse_launch_args(["--eval-base"])
+            )
+            sft_cmd = launch_hf.job_command(
+                "eval-sft", parse_launch_args(["--eval-sft"])
+            )
+            grpo_cmd = launch_hf.job_command(
+                "eval-grpo", parse_launch_args(["--eval-grpo"])
+            )
+        self.assertEqual(base_cmd[base_cmd.index("--label") + 1], "base")
+        self.assertEqual(sft_cmd[sft_cmd.index("--label") + 1], "sft")
+        self.assertEqual(grpo_cmd[grpo_cmd.index("--label") + 1], "grpo")
+        self.assertEqual(grpo_cmd[grpo_cmd.index("--adapter-subdir") + 1], "grpo")
+        self.assertEqual(sft_cmd[sft_cmd.index("--name") + 1], "runes-eval-sft")
+        self.assertEqual(grpo_cmd[grpo_cmd.index("--name") + 1], "runes-eval-grpo")
+
+    def test_grpo_and_merge_job_commands(self) -> None:
+        with patch.object(
+            launch_hf.shutil, "which", return_value="/Users/bart/.local/bin/hf"
+        ):
+            rollout_cmd = launch_hf.job_command(
+                "rollout-grpo", parse_launch_args(["--rollout-grpo", "--detach"])
+            )
+            train_cmd = launch_hf.job_command(
+                "train-grpo", parse_launch_args(["--train-grpo", "--detach"])
+            )
+            merge_cmd = launch_hf.job_command(
+                "merge-bf16", parse_launch_args(["--merge-bf16", "--detach"])
+            )
+            merge_sft_cmd = launch_hf.job_command(
+                "merge-bf16",
+                parse_launch_args(["--merge-bf16", "--detach", "--adapter-subdir", ""]),
+            )
+        for command in (rollout_cmd, train_cmd, merge_cmd):
+            self.assertIn("PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True", command)
+            self.assertIn("HF_HOME=/tmp/hf", command)
+            self.assertIn("--detach", command)
+            self.assertEqual(command[command.index("--flavor") + 1], "h200")
+        self.assertTrue(
+            any(part.endswith("rollout_grpo_hf.py") for part in rollout_cmd)
+        )
+        self.assertEqual(rollout_cmd[rollout_cmd.index("--timeout") + 1], "45m")
+        self.assertEqual(rollout_cmd[rollout_cmd.index("--group-size") + 1], "4")
+        self.assertEqual(rollout_cmd[rollout_cmd.index("--temperature") + 1], "0.7")
+        self.assertEqual(rollout_cmd[rollout_cmd.index("--top-p") + 1], "0.95")
+        self.assertEqual(rollout_cmd[rollout_cmd.index("--max-new-tokens") + 1], "1024")
+        self.assertEqual(rollout_cmd[rollout_cmd.index("--batch-size") + 1], "8")
+        self.assertEqual(rollout_cmd[rollout_cmd.index("--output-subdir") + 1], "grpo")
+        self.assertTrue(any(part.endswith("train_grpo_hf.py") for part in train_cmd))
+        self.assertEqual(train_cmd[train_cmd.index("--timeout") + 1], "60m")
+        self.assertEqual(train_cmd[train_cmd.index("--learning-rate") + 1], "4e-06")
+        self.assertEqual(train_cmd[train_cmd.index("--beta-kl") + 1], "0.04")
+        self.assertEqual(train_cmd[train_cmd.index("--micro-batch") + 1], "2")
+        self.assertEqual(train_cmd[train_cmd.index("--eval-label") + 1], "grpo")
+        self.assertEqual(
+            train_cmd[train_cmd.index("--dataset-file") + 1], "grpo_scored.jsonl"
+        )
+        self.assertTrue(any(part.endswith("merge_publish_hf.py") for part in merge_cmd))
+        self.assertEqual(merge_cmd[merge_cmd.index("--timeout") + 1], "45m")
+        self.assertEqual(merge_cmd[merge_cmd.index("--adapter-subdir") + 1], "grpo")
+        self.assertEqual(
+            merge_cmd[merge_cmd.index("--lora-repo") + 1], launch_hf.LORA_REPO
+        )
+        self.assertEqual(merge_sft_cmd[merge_sft_cmd.index("--adapter-subdir") + 1], "")
+
+    def test_plan_includes_grpo_and_merge_jobs(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            out_dir = Path(tmp)
+            (out_dir / "sft_train.jsonl").write_text('{"a":1}\n' * 16, encoding="utf-8")
+            (out_dir / "sft_val.jsonl").write_text('{"a":1}\n' * 2, encoding="utf-8")
+            (out_dir / "rlvr_prompts.jsonl").write_text('{"a":1}\n', encoding="utf-8")
+            (out_dir / "eval_bench_prompts.jsonl").write_text(
+                '{"a":1}\n' * 28, encoding="utf-8"
+            )
+            prices = {"h200": 5.0, "a100-large": 2.5, "l40sx4": 8.3}
+            with (
+                patch.object(launch_hf, "DATASET_OUT_DIR", out_dir),
+                patch.object(
+                    launch_hf, "hardware_prices", return_value=(prices, "test")
+                ),
+                patch.object(launch_hf, "compute_token_stats", return_value=None),
+            ):
+                plan = launch_hf.build_plan(parse_launch_args(["--plan"]))
+        for key in ("job_3_rollout_grpo", "job_4_train_grpo", "job_5_merge_bf16"):
+            self.assertIn(key, plan["jobs"])
+        self.assertTrue(plan["total"]["fits_budget"])
+
+    def test_score_compare_labels_and_grpo(self) -> None:
+        args = parse_launch_args(
+            ["--score", "grpo", "--compare-labels", "base,sft,grpo"]
+        )
+        self.assertEqual(args.score, "grpo")
+        self.assertEqual(args.compare_labels, "base,sft,grpo")
+        with patch.object(launch_hf.subprocess, "run") as run_mock:
+            run_mock.return_value = types.SimpleNamespace(returncode=0)
+            launch_hf.score_results(args)
+        command = run_mock.call_args.args[0]
+        self.assertIn("--compare-labels", command)
+        self.assertEqual(
+            command[command.index("--compare-labels") + 1], "base,sft,grpo"
+        )
+
+
+class ScoreGrpoTests(unittest.TestCase):
+    def make_verify_result(
+        self, ok: bool = True, schema: bool = True
+    ) -> types.SimpleNamespace:
+        checks = [{"name": "schema", "status": "passed" if schema else "failed"}]
+        errors = (
+            []
+            if ok
+            else [{"check": "layout", "code": "overlap", "path": "/", "message": "bad"}]
+        )
+        return types.SimpleNamespace(
+            ok=ok,
+            verification={"checks": checks, "errors": errors},
+            error=None,
+        )
+
+    def test_parse_args_defaults(self) -> None:
+        args = parse_score_grpo_args([])
+        self.assertEqual(args.group_size, 4)
+        self.assertEqual(args.min_std, 1e-6)
+        self.assertEqual(args.rollout_subdir, "grpo")
+        self.assertEqual(args.verify_chunk_size, 100)
+
+    def test_score_components_full_success(self) -> None:
+        parsed = {"summary": "ok", "ops": [{"op": "a"}, {"op": "b"}]}
+        result = score_grpo_local.score_components(
+            parsed, True, self.make_verify_result(), max_expected_ops=2
+        )
+        self.assertEqual(result["reward"], 1.0)
+        self.assertTrue(result["json_valid"])
+        self.assertTrue(result["verify_ok"])
+        self.assertTrue(result["non_empty"])
+        self.assertTrue(result["parsimony_ok"])
+
+    def test_score_components_penalizes_extra_ops(self) -> None:
+        parsed = {
+            "summary": "ok",
+            "ops": [{"op": "a"}, {"op": "b"}, {"op": "c"}, {"op": "d"}],
+        }
+        result = score_grpo_local.score_components(
+            parsed, True, self.make_verify_result(), max_expected_ops=2
+        )
+        self.assertFalse(result["parsimony_ok"])
+        self.assertEqual(result["parsimony_ratio"], 0.0)
+        self.assertEqual(result["reward"], 0.8)
+
+    def test_score_components_empty_and_unparsed(self) -> None:
+        empty = score_grpo_local.score_components(
+            {"summary": "", "ops": []},
+            True,
+            self.make_verify_result(),
+            max_expected_ops=2,
+        )
+        self.assertFalse(empty["non_empty"])
+        self.assertIn("empty_diff", empty["errors"])
+        unparsed = score_grpo_local.score_components(None, False, None, 2)
+        self.assertEqual(unparsed["reward"], 0.0)
+        self.assertEqual(unparsed["errors"], ["output_not_json"])
+
+    def test_score_components_verify_failure(self) -> None:
+        parsed = {"summary": "ok", "ops": [{"op": "a"}]}
+        result = score_grpo_local.score_components(
+            parsed, True, self.make_verify_result(ok=False), max_expected_ops=2
+        )
+        self.assertFalse(result["verify_ok"])
+        self.assertEqual(result["reward"], 0.65)
+        self.assertTrue(result["errors"])
+
+    def test_group_advantages_filter_zero_variance(self) -> None:
+        rows = [
+            {"id": "p1", "rollout_index": 0, "reward": 1.0},
+            {"id": "p1", "rollout_index": 1, "reward": 0.0},
+            {"id": "p1", "rollout_index": 2, "reward": 1.0},
+            {"id": "p1", "rollout_index": 3, "reward": 0.0},
+            {"id": "p2", "rollout_index": 0, "reward": 0.5},
+            {"id": "p2", "rollout_index": 1, "reward": 0.5},
+            {"id": "p2", "rollout_index": 2, "reward": 0.5},
+            {"id": "p2", "rollout_index": 3, "reward": 0.5},
+        ]
+        kept, stats = score_grpo_local.compute_group_advantages(
+            rows, group_size=4, min_std=1e-6
+        )
+        self.assertEqual(len(kept), 4)
+        self.assertEqual(stats["groups_total"], 2)
+        self.assertEqual(stats["groups_with_variance"], 1)
+        self.assertEqual(stats["groups_zero_variance"], 1)
+        self.assertEqual(stats["kept_rollouts"], 4)
+        self.assertEqual(stats["dropped_rollouts"], 4)
+        self.assertAlmostEqual(kept[0]["advantage"], 1.0, places=4)
+        self.assertAlmostEqual(kept[1]["advantage"], -1.0, places=4)
+        self.assertEqual(kept[0]["group_mean"], 0.5)
+        self.assertEqual(kept[0]["group_std"], 0.5)
+
+    def test_score_rollouts_batches_verify_and_builds_messages(self) -> None:
+        prompt = {
+            "id": "p1",
+            "domain": "d",
+            "tier": "T4",
+            "messages": [
+                {"role": "system", "content": "sys"},
+                {"role": "user", "content": "user"},
+            ],
+            "graph": {"id": "g"},
+            "metrics": ["m"],
+            "records": [],
+            "max_expected_ops": 2,
+        }
+        rollouts = [
+            {
+                "id": "p1",
+                "rollout_index": 0,
+                "raw_output": '{"summary":"ok","ops":[{"op":"a"}]}',
+                "cleaned_output": '{"summary":"ok","ops":[{"op":"a"}]}',
+            },
+            {
+                "id": "p1",
+                "rollout_index": 1,
+                "raw_output": "not json",
+                "cleaned_output": "not json",
+            },
+        ]
+        calls = []
+
+        def fake_verify(items: list[dict[str, object]]) -> list[types.SimpleNamespace]:
+            calls.append(items)
+            return [self.make_verify_result() for _ in items]
+
+        scored = score_grpo_local.score_rollouts(
+            rollouts,
+            {"p1": prompt},
+            verify_chunk_size=10,
+            verify_fn=fake_verify,
+        )
+        self.assertEqual(len(calls), 1)
+        self.assertEqual(len(calls[0]), 1)
+        self.assertEqual(len(scored), 2)
+        self.assertEqual(scored[0]["reward"], 1.0)
+        self.assertEqual(scored[0]["messages"][-1]["role"], "assistant")
+        self.assertEqual(scored[1]["reward"], 0.0)
+        self.assertEqual(scored[1]["messages"][-1]["content"], "not json")
+
+    def test_build_stats_keys(self) -> None:
+        scored = [
+            {
+                "id": "p1",
+                "reward": 1.0,
+                "json_valid": True,
+                "pure_json": True,
+                "verify_ok": True,
+                "non_empty": True,
+                "parsimony_ok": True,
+            },
+            {
+                "id": "p1",
+                "reward": 0.0,
+                "json_valid": False,
+                "pure_json": False,
+                "verify_ok": False,
+                "non_empty": False,
+                "parsimony_ok": False,
+            },
+        ]
+        kept = [dict(scored[0], advantage=1.0), dict(scored[1], advantage=-1.0)]
+        stats = score_grpo_local.build_stats(
+            scored,
+            kept,
+            {
+                "groups_total": 1,
+                "groups_with_variance": 1,
+                "groups_zero_variance": 0,
+                "kept_rollouts": 2,
+                "dropped_rollouts": 0,
+            },
+        )
+        for key in (
+            "pass_rate",
+            "verify_pass_rate",
+            "groups_with_variance",
+            "kept_rollouts",
+            "mean_reward",
+        ):
+            self.assertIn(key, stats)
+        self.assertEqual(stats["pass_rate"], 0.5)
+        self.assertEqual(stats["verify_pass_rate"], 0.5)
+        self.assertEqual(stats["mean_reward"], 0.5)
+
+    def test_ensure_private_dataset_repo_refuses_public(self) -> None:
+        public_info = types.SimpleNamespace(private=False)
+        with self.assertRaises(RuntimeError):
+            score_grpo_local.ensure_private_dataset_repo(
+                FakeApi(public_info), "bartdarebel/runes-1-dataset"
+            )
+
+
+class RolloutScriptTests(unittest.TestCase):
+    def test_parse_args_defaults(self) -> None:
+        args = parse_rollout_args([])
+        self.assertEqual(args.group_size, 4)
+        self.assertEqual(args.temperature, 0.7)
+        self.assertEqual(args.top_p, 0.95)
+        self.assertEqual(args.max_new_tokens, 1024)
+        self.assertEqual(args.batch_size, 8)
+        self.assertEqual(args.output_subdir, "grpo")
+        self.assertEqual(args.output_repo_type, "dataset")
+
+    def test_build_rollout_tasks_and_trim(self) -> None:
+        tasks = rollout_grpo_hf.build_rollout_tasks(2, 4)
+        self.assertEqual(len(tasks), 8)
+        self.assertEqual(tasks[0], (0, 0))
+        self.assertEqual(tasks[3], (0, 3))
+        self.assertEqual(tasks[4], (1, 0))
+        self.assertEqual(
+            rollout_grpo_hf.trim_completion_ids([5, 6, 9, 0, 7], [9], 0),
+            ([5, 6, 9], True),
+        )
+        self.assertEqual(
+            rollout_grpo_hf.trim_completion_ids([5, 6, 0, 0], [9], 0),
+            ([5, 6], False),
+        )
+
+    def test_build_prompt_texts_and_summary(self) -> None:
+        tokenizer = FakeTokenizer()
+        prompts = [{"messages": [{"role": "user", "content": "hi"}]}]
+        texts = rollout_grpo_hf.build_prompt_texts(tokenizer, prompts, "low")
+        self.assertEqual(texts, ["PROMPT"])
+        _, kwargs = tokenizer.template_calls[0]
+        self.assertEqual(kwargs["reasoning_strength"], "low")
+        self.assertEqual(kwargs["add_generation_prompt"], True)
+        args = parse_rollout_args(["--no-push"])
+        rollouts = [
+            {
+                "completion_tokens": 10,
+                "latency_ms": 100.0,
+                "tokens_per_sec": 100.0,
+                "finish_reason": "eos",
+            },
+            {
+                "completion_tokens": 20,
+                "latency_ms": 300.0,
+                "tokens_per_sec": 66.0,
+                "finish_reason": "max_tokens",
+            },
+        ]
+        summary = rollout_grpo_hf.build_rollout_summary(
+            rollouts,
+            args,
+            prompt_count=1,
+            started_at="a",
+            finished_at="b",
+            gpu_name="H200",
+            torch_version="2.15.0",
+            transformers_version="5.27.1",
+            peft_version="0.22.0",
+        )
+        decoded = json.loads(json.dumps(summary))
+        self.assertEqual(decoded["total_rollouts"], 2)
+        self.assertEqual(decoded["mean_completion_tokens"], 15.0)
+        self.assertEqual(decoded["eos_finish_rate"], 0.5)
+        self.assertEqual(decoded["output_subdir"], "grpo")
+
+    def test_ensure_private_repo_refuses_public(self) -> None:
+        with self.assertRaises(RuntimeError):
+            rollout_grpo_hf.ensure_private_repo(
+                FakeApi(types.SimpleNamespace(private=False)),
+                "bartdarebel/runes-1-dataset",
+                "dataset",
+            )
+        missing = FakeApi(None)
+        with patch.object(rollout_grpo_hf, "RepositoryNotFoundError", RuntimeError):
+            missing.repo_info = lambda repo_id, repo_type: _raise_missing(repo_id)
+            rollout_grpo_hf.ensure_private_repo(
+                missing, "bartdarebel/runes-1-dataset", "dataset"
+            )
+        self.assertEqual(missing.created[0]["private"], True)
+
+
+class TrainGrpoTests(unittest.TestCase):
+    def test_parse_args_defaults(self) -> None:
+        args = parse_train_grpo_args([])
+        self.assertEqual(args.learning_rate, 4e-6)
+        self.assertEqual(args.epochs, 2)
+        self.assertEqual(args.micro_batch, 2)
+        self.assertEqual(args.eff_batch_size, 16)
+        self.assertEqual(args.beta_kl, 0.04)
+        self.assertEqual(args.clip_eps, 0.2)
+        self.assertEqual(args.grad_clip, 1.0)
+        self.assertEqual(args.eval_label, "grpo")
+
+    def test_encode_grpo_example_masks_prompt(self) -> None:
+        tokenizer = FakeChatTokenizer()
+        messages = [
+            {"role": "system", "content": "sys"},
+            {"role": "user", "content": "user"},
+            {"role": "assistant", "content": '{"ok":true}'},
+        ]
+        encoded = train_grpo_hf.encode_grpo_example(tokenizer, messages, 0.5, "low")
+        self.assertIsNotNone(encoded)
+        labels = encoded["labels"]
+        self.assertTrue(all(label == -100 for label in labels[:8]))
+        self.assertTrue(any(label != -100 for label in labels[8:]))
+        self.assertEqual(len(labels), len(encoded["input_ids"]))
+        self.assertEqual(encoded["advantage"], 0.5)
+        self.assertEqual(len(encoded["ref_logprobs"]), len(encoded["input_ids"]))
+
+    def test_summary_and_model_card(self) -> None:
+        args = parse_train_grpo_args(["--output-subdir", "grpo"])
+        summary = train_grpo_hf.build_grpo_summary(args, {"examples": 10})
+        json.dumps(summary)
+        with tempfile.TemporaryDirectory() as tmp:
+            out_dir = Path(tmp)
+            train_grpo_hf.write_grpo_model_card(out_dir, args, summary)
+            card = (out_dir / "README.md").read_text(encoding="utf-8")
+        self.assertIn("Runes-1 GRPO", card)
+        self.assertIn("beta_kl 0.04", card)
+
+    @unittest.skipUnless(HAS_TORCH, "requires local torch")
+    def test_gather_completion_logprobs(self) -> None:
+        logits = real_torch.zeros((1, 3, 4))
+        labels = real_torch.tensor([[-100, 1, 2]])
+        values = train_grpo_hf.gather_completion_logprobs(logits, labels)
+        expected = real_torch.full((2,), -float(real_torch.log(real_torch.tensor(4.0))))
+        self.assertTrue(real_torch.allclose(values, expected, atol=1e-6))
+
+    @unittest.skipUnless(HAS_TORCH, "requires local torch")
+    def test_grpo_objective_zero_kl_and_clipping(self) -> None:
+        ref = real_torch.tensor([-1.0, -2.0])
+        advantages = real_torch.tensor([1.0, 1.0])
+        loss, stats = train_grpo_hf.compute_grpo_objective(
+            ref.clone(), ref, advantages, beta_kl=0.04, clip_eps=0.2
+        )
+        self.assertAlmostEqual(float(loss.item()), -1.0, places=6)
+        self.assertAlmostEqual(stats["mean_ratio"], 1.0, places=6)
+        self.assertAlmostEqual(stats["mean_kl"], 0.0, places=6)
+        cur = ref + 0.5
+        loss_clip, stats_clip = train_grpo_hf.compute_grpo_objective(
+            cur, ref, advantages, beta_kl=0.04, clip_eps=0.2
+        )
+        self.assertGreater(stats_clip["mean_kl"], 0.0)
+        expected_kl = math.exp(-0.5) + 0.5 - 1.0
+        self.assertAlmostEqual(
+            float(loss_clip.item()), -1.2 + 0.04 * expected_kl, places=5
+        )
+        negative_adv = real_torch.tensor([-2.0, -2.0])
+        loss_neg, _ = train_grpo_hf.compute_grpo_objective(
+            ref.clone(), ref, negative_adv, beta_kl=0.04, clip_eps=0.2
+        )
+        self.assertAlmostEqual(float(loss_neg.item()), 2.0, places=6)
+
+
+class MergePublishTests(unittest.TestCase):
+    def test_parse_args_and_prefix(self) -> None:
+        args = parse_merge_args([])
+        self.assertEqual(args.adapter_subdir, "grpo")
+        self.assertEqual(args.max_shard_size, "5GB")
+        self.assertEqual(args.lora_repo, "bartdarebel/runes-1-30b-lora")
+        self.assertEqual(merge_publish_hf.resolve_adapter_prefix("grpo"), "grpo/")
+        self.assertEqual(merge_publish_hf.resolve_adapter_prefix(""), "")
+        self.assertEqual(merge_publish_hf.resolve_adapter_prefix("/grpo/"), "grpo/")
+
+    def test_prepare_lora_copy(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            source_dir = root / "source"
+            source_dir.mkdir()
+            for name in (
+                "adapter_config.json",
+                "adapter_model.safetensors",
+                "README.md",
+            ):
+                (source_dir / name).write_text(name, encoding="utf-8")
+
+            def fake_download(
+                repo_id: str, filename: str, repo_type: str, token: str
+            ) -> str:
+                return str(source_dir / filename.removeprefix("grpo/"))
+
+            dest = root / "dest"
+            copied = merge_publish_hf.prepare_lora_copy(
+                "repo", "grpo", "token", dest, download_fn=fake_download
+            )
+            self.assertEqual(
+                copied,
+                ["adapter_config.json", "adapter_model.safetensors", "README.md"],
+            )
+            self.assertTrue((dest / "adapter_config.json").is_file())
+
+            def missing_readme(
+                repo_id: str, filename: str, repo_type: str, token: str
+            ) -> str:
+                if filename.endswith("README.md"):
+                    raise RuntimeError("missing")
+                return fake_download(repo_id, filename, repo_type, token)
+
+            dest2 = root / "dest2"
+            with patch.object(merge_publish_hf, "EntryNotFoundError", RuntimeError):
+                copied2 = merge_publish_hf.prepare_lora_copy(
+                    "repo", "", "token", dest2, download_fn=missing_readme
+                )
+            self.assertEqual(
+                copied2, ["adapter_config.json", "adapter_model.safetensors"]
+            )
+
+    def test_save_merged_assets(self) -> None:
+        class FakeGenConfig:
+            def save_pretrained(self, out_dir: Path) -> None:
+                (Path(out_dir) / "generation_config.json").write_text(
+                    "{}", encoding="utf-8"
+                )
+
+        class FakeMergeModel:
+            def __init__(self) -> None:
+                self.generation_config = FakeGenConfig()
+                self.calls: list[tuple[Path, dict[str, object]]] = []
+
+            def save_pretrained(self, out_dir: Path, **kwargs: object) -> None:
+                self.calls.append((Path(out_dir), kwargs))
+                (Path(out_dir) / "model.safetensors").write_text("x", encoding="utf-8")
+
+        class FakeMergeTokenizer:
+            chat_template = "TEMPLATE"
+
+            def save_pretrained(self, out_dir: Path) -> None:
+                (Path(out_dir) / "tokenizer_config.json").write_text(
+                    "{}", encoding="utf-8"
+                )
+
+        model = FakeMergeModel()
+        with tempfile.TemporaryDirectory() as tmp:
+            merged_dir = Path(tmp) / "merged"
+            merge_publish_hf.save_merged_assets(
+                model, FakeMergeTokenizer(), merged_dir, max_shard_size="5GB"
+            )
+            self.assertEqual(
+                (merged_dir / "chat_template.jinja").read_text(encoding="utf-8"),
+                "TEMPLATE",
+            )
+            self.assertTrue((merged_dir / "generation_config.json").is_file())
+            self.assertTrue((merged_dir / "model.safetensors").is_file())
+        self.assertEqual(
+            model.calls[0][1],
+            {"safe_serialization": True, "max_shard_size": "5GB"},
+        )
+
+    def test_summary_and_card(self) -> None:
+        args = parse_merge_args([])
+        summary = merge_publish_hf.build_merge_summary(args, {"duration_s": 1.0})
+        json.dumps(summary)
+        with tempfile.TemporaryDirectory() as tmp:
+            out_dir = Path(tmp)
+            merge_publish_hf.write_merged_model_card(out_dir, args, summary)
+            card = (out_dir / "README.md").read_text(encoding="utf-8")
+        self.assertIn("merged BF16", card)
+        self.assertIn("bartdarebel/runes-1-30b-lora", card)
+
+
+class ScoreBenchComparisonTests(unittest.TestCase):
+    def test_print_comparison_table(self) -> None:
+        import contextlib
+        import io
+
+        with tempfile.TemporaryDirectory() as tmp:
+            out_dir = Path(tmp)
+            for label, reward in (("base", 0.9), ("sft", 0.95), ("grpo", 0.97)):
+                payload = {
+                    "summary": {
+                        "label": f"hf_{label}",
+                        "total_scenarios": 28,
+                        "json_valid_rate": 1.0,
+                        "verify_pass_rate": 0.96,
+                        "intent_pass_rate": 0.9,
+                        "mean_reward": reward,
+                        "p50_latency_ms": 10.0,
+                        "mean_tokens_per_sec": 20.0,
+                        "avg_completion_tokens": 170.0,
+                        "by_tier": {"T6": {"mean_reward": reward}},
+                    }
+                }
+                (out_dir / f"20261217T000000Z_hf_{label}.json").write_text(
+                    json.dumps(payload), encoding="utf-8"
+                )
+            buffer = io.StringIO()
+            with contextlib.redirect_stdout(buffer):
+                score_bench_hf.print_comparison_table(out_dir, ["base", "sft", "grpo"])
+            output = buffer.getvalue()
+        self.assertIn("runes-bench comparison", output)
+        self.assertIn("base", output)
+        self.assertIn("sft", output)
+        self.assertIn("grpo", output)
+        self.assertIn("0.9700", output)
 
 
 if __name__ == "__main__":

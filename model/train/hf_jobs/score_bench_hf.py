@@ -5,29 +5,22 @@ from __future__ import annotations
 
 import argparse
 import json
-import re
 import statistics
 import sys
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
+SCRIPT_DIR = Path(__file__).resolve().parent
 MODEL_ROOT = Path(__file__).resolve().parents[2]
-if str(MODEL_ROOT) not in sys.path:
-    sys.path.insert(0, str(MODEL_ROOT))
+for path in (SCRIPT_DIR, MODEL_ROOT):
+    if str(path) not in sys.path:
+        sys.path.insert(0, str(path))
+
+from text_cleanup import clean_output
 
 from bench.scenarios import RUNES_BENCH_SCENARIOS
 from bench.verify_bridge import score_runes_diff
-
-REASONING_CHANNEL_RE = re.compile(
-    r"(?:<\|start\|>)?\s*(?:assistant\s+)?to=self\s*<\|message\|>.*?<\|eom\|>",
-    re.DOTALL,
-)
-ASSISTANT_HEADER_RE = re.compile(
-    r"^\s*(?:<\|start\|>)?\s*(?:assistant\s+)?to=(?:user|self)\s*<\|message\|>\s*"
-)
-THINK_RE = re.compile(r"<think>.*?</think>", re.DOTALL)
-SPECIAL_TOKEN_RE = re.compile(r"<\|[^>]+\|>")
 
 
 def parse_args() -> argparse.Namespace:
@@ -43,16 +36,67 @@ def parse_args() -> argparse.Namespace:
         "--results-subdir", default="", help="Defaults to bench/<label>"
     )
     parser.add_argument("--output-dir", default=str(MODEL_ROOT / "bench" / "results"))
+    parser.add_argument(
+        "--compare-labels",
+        default="",
+        help="Comma-separated labels to print a comparison table (e.g. base,sft,grpo)",
+    )
     args = parser.parse_args()
     return args
 
 
-def clean_output(raw_output: str) -> str:
-    text = REASONING_CHANNEL_RE.sub("", raw_output)
-    text = THINK_RE.sub("", text)
-    text = ASSISTANT_HEADER_RE.sub("", text)
-    text = SPECIAL_TOKEN_RE.sub("", text)
-    return text.strip()
+def latest_result_file(output_dir: Path, label: str) -> Path | None:
+    matches = sorted(output_dir.glob(f"*_hf_{label}.json"))
+    if not matches:
+        return None
+    return matches[-1]
+
+
+def print_comparison_table(output_dir: Path, labels: list[str]) -> None:
+    rows: list[tuple[str, dict[str, Any], dict[str, dict[str, Any]]]] = []
+    for label in labels:
+        path = latest_result_file(output_dir, label)
+        if path is None:
+            continue
+        payload = json.loads(path.read_text(encoding="utf-8"))
+        summary = payload.get("summary", {})
+        by_tier = summary.get("by_tier", {})
+        rows.append((label, summary, by_tier))
+    if not rows:
+        print("No comparison result files found.")
+        return
+
+    header = (
+        f"{'Label':<10} {'N':>3} {'JSON':>7} {'Verify':>7} {'Intent':>7} "
+        f"{'Reward':>7} {'p50 ms':>8} {'tok/s':>6} {'Comp':>6}"
+    )
+    print("\n=== runes-bench comparison ===")
+    print(header)
+    print("-" * len(header))
+    for label, summary, _by_tier in rows:
+        print(
+            f"{label:<10} {summary.get('total_scenarios', 0):>3} "
+            f"{100.0 * summary.get('json_valid_rate', 0.0):>6.1f}% "
+            f"{100.0 * summary.get('verify_pass_rate', 0.0):>6.1f}% "
+            f"{100.0 * summary.get('intent_pass_rate', 0.0):>6.1f}% "
+            f"{summary.get('mean_reward', 0.0):>7.4f} "
+            f"{summary.get('p50_latency_ms', 0.0):>8.1f} "
+            f"{summary.get('mean_tokens_per_sec', 0.0):>6.1f} "
+            f"{summary.get('avg_completion_tokens', 0.0):>6.1f}"
+        )
+
+    tiers = sorted({tier for _label, _summary, by_tier in rows for tier in by_tier})
+    if tiers:
+        tier_header = f"{'Tier':<6} " + " ".join(f"{label:>10}" for label, _, _ in rows)
+        print("\nMean reward by tier")
+        print(tier_header)
+        print("-" * len(tier_header))
+        for tier in tiers:
+            values = []
+            for _label, _summary, by_tier in rows:
+                tier_info = by_tier.get(tier, {})
+                values.append(f"{tier_info.get('mean_reward', 0.0):>10.4f}")
+            print(f"{tier:<6} " + " ".join(values))
 
 
 def resolve_results_subdir(results_subdir: str, label: str) -> str:
@@ -211,6 +255,11 @@ def main() -> int:
     print("\n=== SUMMARY ===")
     print(json.dumps(summary, indent=2))
     print(f"Saved evidence -> {out_path}")
+    if args.compare_labels:
+        labels = [
+            item.strip() for item in args.compare_labels.split(",") if item.strip()
+        ]
+        print_comparison_table(out_dir, labels)
     return 0
 
 

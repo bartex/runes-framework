@@ -22,6 +22,7 @@ import torch
 from huggingface_hub import HfApi, hf_hub_download
 from huggingface_hub.errors import RepositoryNotFoundError
 from peft import PeftModel
+from text_cleanup import clean_output
 from transformers import AutoModelForImageTextToText, AutoTokenizer
 
 
@@ -33,6 +34,7 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument(
         "--adapter", default="none", help="'none' for base model or a PEFT repo id"
     )
+    parser.add_argument("--adapter-subdir", default="")
     parser.add_argument("--label", default="base")
     parser.add_argument("--prompts-repo", default="bartdarebel/runes-1-dataset")
     parser.add_argument("--prompts-file", default="eval_bench_prompts.jsonl")
@@ -163,45 +165,30 @@ def build_generation_prompt(
     )
 
 
-def main() -> int:
-    args = parse_args()
-    token = load_token()
-    device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
-    if device.type != "cuda":
-        raise SystemExit(
-            "No CUDA GPU detected; this script must run on a GPU flavor such as h200"
-        )
-    started_at = datetime.now(UTC).isoformat()
-
-    prompts_path = fetch_prompts(args, token)
-    prompts = load_prompts(prompts_path)
-    if not prompts:
-        raise SystemExit("No benchmark prompts found")
-
-    tokenizer = AutoTokenizer.from_pretrained(args.base_model, token=token)
-    if tokenizer.pad_token_id is None:
-        tokenizer.pad_token = tokenizer.eos_token
-    pad_token_id = int(tokenizer.pad_token_id)
-
-    model = AutoModelForImageTextToText.from_pretrained(
-        args.base_model,
-        token=token,
-        dtype=torch.bfloat16,
-        device_map="auto",
-    )
-    adapter_name = args.adapter.strip()
-    if adapter_name.lower() not in {"", "none"}:
-        model = PeftModel.from_pretrained(model, adapter_name, token=token)
-        model = model.merge_and_unload()
-    model.eval()
-
-    eos_ids = []
+def resolve_eos_ids(tokenizer: Any) -> list[int]:
+    eos_ids: list[int] = []
     for stop_token in ("<|eot|>", "<|end_of_text|>"):
         token_id = tokenizer.convert_tokens_to_ids(stop_token)
-        if isinstance(token_id, int) and token_id >= 0:
+        if isinstance(token_id, int) and token_id >= 0 and token_id not in eos_ids:
             eos_ids.append(token_id)
+    return eos_ids
 
-    out_dir = Path(args.work_dir) / args.label
+
+def generate_bench_outputs(
+    model: Any,
+    tokenizer: Any,
+    prompts: list[dict[str, Any]],
+    *,
+    label: str,
+    max_new_tokens: int,
+    reasoning_strength: str,
+    device: torch.device,
+    out_dir: Path,
+) -> list[dict[str, Any]]:
+    model.eval()
+    eos_ids = resolve_eos_ids(tokenizer)
+    pad_token_id = int(tokenizer.pad_token_id)
+    out_dir = Path(out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
     raw_path = out_dir / "raw_outputs.jsonl"
     results: list[dict[str, Any]] = []
@@ -209,7 +196,7 @@ def main() -> int:
     with raw_path.open("w", encoding="utf-8") as raw_file:
         for index, row in enumerate(prompts, start=1):
             prompt_text = build_generation_prompt(
-                tokenizer, row["messages"], args.reasoning_strength
+                tokenizer, row["messages"], reasoning_strength
             )
             encoded = tokenizer(
                 prompt_text, add_special_tokens=False, return_tensors="pt"
@@ -224,7 +211,7 @@ def main() -> int:
                 output_ids = model.generate(
                     input_ids=input_ids,
                     attention_mask=attention_mask,
-                    max_new_tokens=args.max_new_tokens,
+                    max_new_tokens=max_new_tokens,
                     do_sample=False,
                     eos_token_id=eos_ids or None,
                     pad_token_id=pad_token_id,
@@ -245,11 +232,13 @@ def main() -> int:
                 "tier": row.get("tier"),
                 "title": row.get("title"),
                 "raw_output": raw_output,
+                "cleaned_output": clean_output(raw_output),
                 "text": text_output,
                 "latency_ms": round(elapsed_ms, 1),
                 "prompt_tokens": prompt_tokens,
                 "completion_tokens": completion_tokens,
                 "tokens_per_sec": round(tokens_per_sec, 1),
+                "label": label,
             }
             results.append(result)
             raw_file.write(json.dumps(result, ensure_ascii=False) + "\n")
@@ -268,6 +257,57 @@ def main() -> int:
                 ),
                 flush=True,
             )
+    return results
+
+
+def main() -> int:
+    args = parse_args()
+    token = load_token()
+    device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+    if device.type != "cuda":
+        raise SystemExit(
+            "No CUDA GPU detected; this script must run on a GPU flavor such as h200"
+        )
+    started_at = datetime.now(UTC).isoformat()
+
+    prompts_path = fetch_prompts(args, token)
+    prompts = load_prompts(prompts_path)
+    if not prompts:
+        raise SystemExit("No benchmark prompts found")
+
+    tokenizer = AutoTokenizer.from_pretrained(args.base_model, token=token)
+    if tokenizer.pad_token_id is None:
+        tokenizer.pad_token = tokenizer.eos_token
+
+    model = AutoModelForImageTextToText.from_pretrained(
+        args.base_model,
+        token=token,
+        dtype=torch.bfloat16,
+        device_map="auto",
+    )
+    adapter_name = args.adapter.strip()
+    if adapter_name.lower() not in {"", "none"}:
+        adapter_subdir = args.adapter_subdir.strip("/")
+        model = PeftModel.from_pretrained(
+            model,
+            adapter_name,
+            subfolder=adapter_subdir or None,
+            token=token,
+        )
+        model = model.merge_and_unload()
+    model.eval()
+
+    out_dir = Path(args.work_dir) / args.label
+    results = generate_bench_outputs(
+        model,
+        tokenizer,
+        prompts,
+        label=args.label,
+        max_new_tokens=args.max_new_tokens,
+        reasoning_strength=args.reasoning_strength,
+        device=device,
+        out_dir=out_dir,
+    )
 
     summary = build_eval_summary(
         results,
