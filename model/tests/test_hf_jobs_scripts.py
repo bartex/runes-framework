@@ -103,6 +103,8 @@ import score_grpo_local
 import train_grpo_hf
 import train_sft_hf
 
+from dataset import build_rlvr_ood
+
 HAS_SCHEDULER = (
     real_torch is not None
     and real_transformers is not None
@@ -681,7 +683,7 @@ class LaunchGrpoTests(unittest.TestCase):
         self.assertEqual(rollout_cmd[rollout_cmd.index("--top-p") + 1], "0.95")
         self.assertEqual(rollout_cmd[rollout_cmd.index("--max-new-tokens") + 1], "1024")
         self.assertEqual(rollout_cmd[rollout_cmd.index("--batch-size") + 1], "16")
-        self.assertEqual(rollout_cmd[rollout_cmd.index("--save-every") + 1], "250")
+        self.assertEqual(rollout_cmd[rollout_cmd.index("--save-every") + 1], "200")
         self.assertEqual(rollout_cmd[rollout_cmd.index("--output-subdir") + 1], "grpo")
         self.assertTrue(any(part.endswith("train_grpo_hf.py") for part in train_cmd))
         self.assertEqual(train_cmd[train_cmd.index("--timeout") + 1], "60m")
@@ -766,7 +768,10 @@ class LaunchGrpoTests(unittest.TestCase):
 
 class ScoreGrpoTests(unittest.TestCase):
     def make_verify_result(
-        self, ok: bool = True, schema: bool = True
+        self,
+        ok: bool = True,
+        schema: bool = True,
+        applied_graph: dict[str, object] | None = None,
     ) -> types.SimpleNamespace:
         checks = [{"name": "schema", "status": "passed" if schema else "failed"}]
         errors = (
@@ -777,6 +782,7 @@ class ScoreGrpoTests(unittest.TestCase):
         return types.SimpleNamespace(
             ok=ok,
             verification={"checks": checks, "errors": errors},
+            applied_graph=applied_graph,
             error=None,
         )
 
@@ -808,7 +814,7 @@ class ScoreGrpoTests(unittest.TestCase):
         )
         self.assertFalse(result["parsimony_ok"])
         self.assertEqual(result["parsimony_ratio"], 0.0)
-        self.assertEqual(result["reward"], 0.8)
+        self.assertEqual(result["reward"], 0.95)
 
     def test_score_components_empty_and_unparsed(self) -> None:
         empty = score_grpo_local.score_components(
@@ -819,6 +825,7 @@ class ScoreGrpoTests(unittest.TestCase):
         )
         self.assertFalse(empty["non_empty"])
         self.assertIn("empty_diff", empty["errors"])
+        self.assertLess(empty["reward"], 1.0)
         unparsed = score_grpo_local.score_components(None, False, None, 2)
         self.assertEqual(unparsed["reward"], 0.0)
         self.assertEqual(unparsed["errors"], ["output_not_json"])
@@ -829,7 +836,7 @@ class ScoreGrpoTests(unittest.TestCase):
             parsed, True, self.make_verify_result(ok=False), max_expected_ops=2
         )
         self.assertFalse(result["verify_ok"])
-        self.assertEqual(result["reward"], 0.65)
+        self.assertEqual(result["reward"], 0.15)
         self.assertTrue(result["errors"])
 
     def test_group_advantages_filter_zero_variance(self) -> None:
@@ -966,7 +973,7 @@ class RolloutScriptTests(unittest.TestCase):
         self.assertEqual(args.top_p, 0.95)
         self.assertEqual(args.max_new_tokens, 1024)
         self.assertEqual(args.batch_size, 16)
-        self.assertEqual(args.save_every, 250)
+        self.assertEqual(args.save_every, 200)
         self.assertEqual(args.output_subdir, "grpo")
         self.assertEqual(args.output_repo_type, "dataset")
 
@@ -1287,6 +1294,394 @@ class ScoreBenchComparisonTests(unittest.TestCase):
         self.assertIn("sft", output)
         self.assertIn("grpo", output)
         self.assertIn("0.9700", output)
+
+
+class IntentScoringTests(unittest.TestCase):
+    def make_graph(self) -> dict[str, object]:
+        return {
+            "dashboardBlocks": [
+                {
+                    "id": "m2_chart",
+                    "type": "timeseries",
+                    "metricKey": "m2",
+                    "position": {"x": 0, "y": 9, "w": 8, "h": 4},
+                    "config": {"unit": "kW"},
+                },
+                {
+                    "id": "open_kpi",
+                    "type": "kpi",
+                    "entityId": "event",
+                    "position": {"x": 8, "y": 9, "w": 4, "h": 4},
+                    "config": {"aggregate": "count", "where": {"status": "open"}},
+                },
+            ],
+            "entities": [
+                {
+                    "id": "event",
+                    "fields": [
+                        {"id": "title", "type": "string", "required": True},
+                        {"id": "status", "type": "enum"},
+                        {"id": "note", "type": "string"},
+                    ],
+                },
+                {
+                    "id": "new_mod",
+                    "fields": [
+                        {"id": "title", "type": "string", "required": True},
+                        {"id": "event_id", "type": "reference", "required": True},
+                        {"id": "status", "type": "enum"},
+                        {"id": "close_note", "type": "string"},
+                    ],
+                },
+            ],
+            "relations": [
+                {
+                    "id": "new_mod_event",
+                    "fromEntity": "new_mod",
+                    "fromField": "event_id",
+                    "toEntity": "event",
+                }
+            ],
+            "actions": [
+                {
+                    "id": "close_new_mod",
+                    "entityId": "new_mod",
+                    "mutationType": "transition",
+                    "guards": [
+                        {
+                            "type": "require_non_empty",
+                            "field": "close_note",
+                        },
+                        {
+                            "type": "forbid_when",
+                            "field": "status",
+                            "equals": "closed",
+                        },
+                    ],
+                },
+                {
+                    "id": "create_new_mod",
+                    "entityId": "new_mod",
+                    "mutationType": "create",
+                    "guards": [],
+                },
+            ],
+            "navigation": {
+                "sidebarPosition": "collapsed",
+                "items": [
+                    {
+                        "id": "events",
+                        "label": "Active Events",
+                        "badgeEntityId": "event",
+                        "badgeStatus": "open",
+                    }
+                ],
+            },
+            "surfaces": {
+                "block_open_kpi": {"emphasis": "highlight", "hidden": True},
+                "nav_events": {"emphasis": "highlight"},
+            },
+            "theme": {
+                "background": "#0b0f14",
+                "text": "#e8eef7",
+                "accent": "#38bdf8",
+                "density": "compact",
+            },
+        }
+
+    def test_intent_scoring_rewards_ratio(self) -> None:
+        graph = self.make_graph()
+        parsed = {
+            "summary": "ok",
+            "ops": [
+                {
+                    "op": "add_dashboard_block",
+                    "block": {"id": "m2_chart", "type": "timeseries"},
+                },
+                {
+                    "op": "add_dashboard_block",
+                    "block": {"id": "open_kpi", "type": "kpi"},
+                },
+            ],
+        }
+        checks = [
+            {
+                "type": "has_block_matching",
+                "block_type": "timeseries",
+                "metricKey": "m2",
+                "min_w": 8,
+                "min_y": 9,
+            },
+            {
+                "type": "has_block_matching",
+                "block_type": "kpi",
+                "entityId": "event",
+                "where": {"status": "open"},
+                "min_w": 4,
+            },
+            {"type": "new_blocks_same_row", "block_types": ["timeseries", "kpi"]},
+        ]
+        verify_result = ScoreGrpoTests().make_verify_result(applied_graph=graph)
+        result = score_grpo_local.score_components(
+            parsed,
+            True,
+            verify_result,
+            max_expected_ops=2,
+            intent_checks=checks,
+        )
+        self.assertEqual(result["intent_passed"], 3)
+        self.assertEqual(result["intent_total"], 3)
+        self.assertEqual(result["intent_ratio"], 1.0)
+        self.assertEqual(result["reward"], 1.0)
+        partial_checks = checks + [{"type": "sidebar_position", "value": "left"}]
+        partial = score_grpo_local.score_components(
+            parsed,
+            True,
+            verify_result,
+            max_expected_ops=2,
+            intent_checks=partial_checks,
+        )
+        self.assertEqual(partial["intent_passed"], 3)
+        self.assertEqual(partial["intent_ratio"], 0.75)
+        self.assertEqual(partial["reward"], 0.9125)
+        self.assertTrue(partial["intent_errors"])
+
+    def test_evaluate_intent_checks_cover_declarative_types(self) -> None:
+        graph = self.make_graph()
+        parsed = {
+            "ops": [
+                {"op": "add_entity", "entity": {"id": "new_mod"}},
+                {
+                    "op": "add_field",
+                    "entityId": "event",
+                    "field": {
+                        "id": "priority_score",
+                        "type": "number",
+                        "required": True,
+                        "defaultValue": 5,
+                    },
+                },
+            ]
+        }
+        checks = [
+            (
+                {"type": "has_block_matching", "block_type": "kpi", "metricKey": "m2"},
+                False,
+            ),
+            (
+                {
+                    "type": "has_block_matching",
+                    "block_type": "kpi",
+                    "entityId": "event",
+                    "where": {"status": "open"},
+                },
+                True,
+            ),
+            ({"type": "no_block_matching", "metricKey": "m1"}, True),
+            (
+                {
+                    "type": "blocks_same_row",
+                    "metric_keys": ["m2"],
+                    "min_count": 1,
+                },
+                True,
+            ),
+            (
+                {
+                    "type": "has_entity_with_relation",
+                    "to_entity": "event",
+                    "min_fields": 4,
+                    "new_entity": True,
+                    "require_create_action": True,
+                    "require_close_action": True,
+                },
+                True,
+            ),
+            (
+                {
+                    "type": "has_action_matching",
+                    "new_entity": True,
+                    "mutation_type": "transition",
+                    "guard_type": "require_non_empty",
+                },
+                True,
+            ),
+            (
+                {
+                    "type": "has_guard_type",
+                    "new_entity": True,
+                    "guard_type": "forbid_when",
+                    "field": "status",
+                    "equals": "closed",
+                },
+                True,
+            ),
+            (
+                {
+                    "type": "added_required_field_with_default",
+                    "entity_id": "event",
+                    "field_type": "number",
+                },
+                False,
+            ),
+            (
+                {
+                    "type": "nav_item_label",
+                    "label": "Active Events",
+                    "badge_required": True,
+                },
+                True,
+            ),
+            (
+                {
+                    "type": "surface_check",
+                    "target_rune_id": "block_open_kpi",
+                    "changes": {"hidden": True, "emphasis": "highlight"},
+                },
+                True,
+            ),
+            (
+                {"type": "theme_dark_or_light", "mode": "dark", "min_contrast": 4.5},
+                True,
+            ),
+            (
+                {"type": "theme_matches", "accent": "#38bdf8", "density": "compact"},
+                True,
+            ),
+            ({"type": "sidebar_position", "value": "collapsed"}, True),
+        ]
+        for check, expected in checks:
+            passed, message = score_grpo_local.evaluate_intent_check(
+                check, graph, parsed
+            )
+            self.assertEqual(passed, expected, msg=f"{check}: {message}")
+        entities = graph["entities"]
+        entities[0]["fields"].append(
+            {
+                "id": "priority_score",
+                "type": "number",
+                "required": True,
+                "defaultValue": 5,
+            }
+        )
+        passed, message = score_grpo_local.evaluate_intent_check(
+            {
+                "type": "added_required_field_with_default",
+                "entity_id": "event",
+                "field_type": "number",
+            },
+            graph,
+            parsed,
+        )
+        self.assertTrue(passed, msg=message)
+
+    def test_stats_include_intent_rate_tiers_and_top_errors(self) -> None:
+        scored = [
+            {
+                "id": "p1",
+                "tier": "cat_a",
+                "reward": 1.0,
+                "json_valid": True,
+                "pure_json": True,
+                "verify_ok": True,
+                "non_empty": True,
+                "parsimony_ok": True,
+                "intent_ratio": 1.0,
+                "errors": [],
+            },
+            {
+                "id": "p1",
+                "tier": "cat_a",
+                "reward": 0.5,
+                "json_valid": True,
+                "pure_json": True,
+                "verify_ok": True,
+                "non_empty": True,
+                "parsimony_ok": True,
+                "intent_ratio": 0.5,
+                "errors": ["[intent] missing block"],
+            },
+            {
+                "id": "p2",
+                "tier": "cat_b",
+                "reward": 0.0,
+                "json_valid": False,
+                "pure_json": False,
+                "verify_ok": False,
+                "non_empty": False,
+                "parsimony_ok": False,
+                "intent_ratio": 0.0,
+                "errors": ["output_not_json"],
+            },
+        ]
+        kept = [
+            dict(scored[0], advantage=1.0),
+            dict(scored[1], advantage=-1.0),
+        ]
+        stats = score_grpo_local.build_stats(
+            scored,
+            kept,
+            {
+                "groups_total": 2,
+                "groups_with_variance": 1,
+                "groups_zero_variance": 1,
+                "kept_rollouts": 2,
+                "dropped_rollouts": 1,
+                "min_std": 1e-6,
+            },
+        )
+        self.assertEqual(stats["mean_intent_rate"], 0.5)
+        self.assertEqual(stats["by_tier"]["cat_a"]["groups_with_variance"], 1)
+        self.assertEqual(stats["by_tier"]["cat_a"]["kept_rollouts"], 2)
+        self.assertEqual(stats["by_tier"]["cat_b"]["groups_zero_variance"], 1)
+        self.assertEqual(stats["top_errors"][0]["count"], 1)
+
+
+class OodPromptTests(unittest.TestCase):
+    def test_ood_generator_disjoint_counts_and_gold_verified(self) -> None:
+        examples = build_rlvr_ood.generate_ood_examples()
+        self.assertEqual(len(examples), 200)
+        ood_domains = {row["domain"] for row in examples}
+        self.assertEqual(
+            ood_domains,
+            {
+                "crm_sales",
+                "erp_inventory",
+                "smart_building",
+                "ev_charging",
+                "oil_pipeline",
+                "wind_offshore",
+                "pharma_coldroom",
+                "air_cargo",
+            },
+        )
+        sft_domains = {row["id"] for row in build_rlvr_ood.TRAIN_DOMAINS}
+        bench_domains = {sc.domain for sc in build_rlvr_ood.RUNES_BENCH_SCENARIOS}
+        self.assertEqual(ood_domains & sft_domains, set())
+        self.assertEqual(ood_domains & bench_domains, set())
+        tier_counts: dict[str, int] = {}
+        for row in examples:
+            tier_counts[row["tier"]] = tier_counts.get(row["tier"], 0) + 1
+        self.assertEqual(tier_counts, build_rlvr_ood.CATEGORY_COUNTS)
+        results = build_rlvr_ood.verify_examples(examples)
+        self.assertEqual(len(results), 200)
+        for example, result in zip(examples, results, strict=True):
+            self.assertTrue(result.ok, msg=f"{example['id']}: {result.error}")
+            self.assertTrue(example["intent_checks"])
+            for check in example["intent_checks"]:
+                passed, message = score_grpo_local.evaluate_intent_check(
+                    check, result.applied_graph, example["diff"]
+                )
+                self.assertTrue(
+                    passed, msg=f"{example['id']} failed {check}: {message}"
+                )
+            public = build_rlvr_ood.to_public_row(example)
+            self.assertNotIn("diff", public)
+            self.assertIn("intent_checks", public)
+            self.assertIn("metrics_live:", public["messages"][1]["content"])
+            self.assertNotIn(
+                "metrics_live: no telemetry", public["messages"][1]["content"]
+            )
 
 
 HF_JOB_SCRIPTS = [

@@ -45,7 +45,7 @@ GRPO_TEMPERATURE = 0.7
 GRPO_TOP_P = 0.95
 GRPO_MAX_NEW_TOKENS = 1024
 GRPO_BATCH_SIZE = 16
-GRPO_SAVE_EVERY = 250
+GRPO_SAVE_EVERY = 200
 EVAL_LABELS = {
     "eval-base": "base",
     "eval-sft": "sft",
@@ -387,8 +387,8 @@ def build_plan(args: argparse.Namespace) -> dict[str, Any]:
         "runes-grpo-rollout",
         TRAIN_FLAVOR,
         train_price,
-        0.40,
-        0.60,
+        0.35,
+        0.55,
         90.0 / 60.0,
     )
     job_train_grpo = job_block(
