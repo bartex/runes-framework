@@ -693,7 +693,33 @@ class LaunchGrpoTests(unittest.TestCase):
         self.assertEqual(
             merge_cmd[merge_cmd.index("--lora-repo") + 1], launch_hf.LORA_REPO
         )
-        self.assertEqual(merge_sft_cmd[merge_sft_cmd.index("--adapter-subdir") + 1], "")
+        self.assertNotIn("--adapter-subdir", merge_sft_cmd)
+        self.assertNotIn("--adapter-subdir", rollout_cmd)
+        self.assertNotIn("--adapter-subdir", train_cmd)
+        self.assertNotIn("--lora-output-repo", train_cmd)
+
+    def test_all_job_commands_have_no_empty_arguments(self) -> None:
+        cases = [
+            ("eval-base", ["--eval-base"]),
+            ("eval-sft", ["--eval-sft"]),
+            ("eval-grpo", ["--eval-grpo"]),
+            ("smoke-sft", ["--smoke-sft"]),
+            ("train-sft", ["--train-sft"]),
+            ("rollout-grpo", ["--rollout-grpo"]),
+            ("train-grpo", ["--train-grpo"]),
+            ("merge-bf16", ["--merge-bf16"]),
+            ("merge-bf16", ["--merge-bf16", "--adapter-subdir", ""]),
+        ]
+        with patch.object(
+            launch_hf.shutil, "which", return_value="/Users/bart/.local/bin/hf"
+        ):
+            for action, argv in cases:
+                args = parse_launch_args([*argv, "--detach"])
+                command = launch_hf.job_command(action, args)
+                self.assertTrue(
+                    all(len(arg) >= 1 for arg in command),
+                    msg=f"empty argument in {action}: {command}",
+                )
 
     def test_plan_includes_grpo_and_merge_jobs(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -1085,7 +1111,7 @@ class TrainGrpoTests(unittest.TestCase):
 class MergePublishTests(unittest.TestCase):
     def test_parse_args_and_prefix(self) -> None:
         args = parse_merge_args([])
-        self.assertEqual(args.adapter_subdir, "grpo")
+        self.assertEqual(args.adapter_subdir, "")
         self.assertEqual(args.max_shard_size, "5GB")
         self.assertEqual(args.lora_repo, "bartdarebel/runes-1-30b-lora")
         self.assertEqual(merge_publish_hf.resolve_adapter_prefix("grpo"), "grpo/")

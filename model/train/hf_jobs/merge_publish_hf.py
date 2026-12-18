@@ -34,7 +34,7 @@ def parse_args() -> argparse.Namespace:
     )
     parser.add_argument("--base-model", default="meta-models/Muse-Glimmer-30B")
     parser.add_argument("--adapter-repo", default="bartdarebel/runes-1-30b")
-    parser.add_argument("--adapter-subdir", default="grpo")
+    parser.add_argument("--adapter-subdir", default="")
     parser.add_argument("--merged-repo", default="bartdarebel/runes-1-30b")
     parser.add_argument("--lora-repo", default="bartdarebel/runes-1-30b-lora")
     parser.add_argument("--work-dir", default="/tmp/merged")

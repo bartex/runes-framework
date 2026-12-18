@@ -514,6 +514,21 @@ def print_plan(plan: dict[str, Any]) -> None:
     )
 
 
+def ensure_non_empty_command(command: list[str]) -> list[str]:
+    empty_positions = [index for index, arg in enumerate(command) if len(arg) < 1]
+    if empty_positions:
+        raise ValueError(
+            f"Command contains empty arguments at positions {empty_positions}"
+        )
+    return command
+
+
+def extend_optional(command: list[str], flag: str, value: str) -> None:
+    if not value:
+        return
+    command.extend([flag, value])
+
+
 def job_command(action: str, args: argparse.Namespace) -> list[str]:
     hf_bin = shutil.which("hf")
     if not hf_bin:
@@ -564,7 +579,7 @@ def job_command(action: str, args: argparse.Namespace) -> list[str]:
         if action == "eval-grpo":
             command_args.extend(["--adapter-subdir", "grpo"])
         base.extend(command_args)
-        return base
+        return ensure_non_empty_command(base)
 
     if action in ("train-sft", "smoke-sft"):
         is_smoke = action == "smoke-sft"
@@ -624,7 +639,7 @@ def job_command(action: str, args: argparse.Namespace) -> list[str]:
                     "smoke",
                 ]
             )
-        return base
+        return ensure_non_empty_command(base)
 
     if action == "rollout-grpo":
         base.extend(
@@ -640,8 +655,6 @@ def job_command(action: str, args: argparse.Namespace) -> list[str]:
                 BASE_MODEL,
                 "--adapter-repo",
                 OUTPUT_REPO,
-                "--adapter-subdir",
-                "",
                 "--dataset-repo",
                 DATASET_REPO,
                 "--prompts-file",
@@ -666,7 +679,7 @@ def job_command(action: str, args: argparse.Namespace) -> list[str]:
                 REASONING_STRENGTH,
             ]
         )
-        return base
+        return ensure_non_empty_command(base)
 
     if action == "train-grpo":
         base.extend(
@@ -682,8 +695,6 @@ def job_command(action: str, args: argparse.Namespace) -> list[str]:
                 BASE_MODEL,
                 "--adapter-repo",
                 OUTPUT_REPO,
-                "--adapter-subdir",
-                "",
                 "--dataset-repo",
                 DATASET_REPO,
                 "--dataset-file",
@@ -692,8 +703,6 @@ def job_command(action: str, args: argparse.Namespace) -> list[str]:
                 OUTPUT_REPO,
                 "--output-subdir",
                 "grpo",
-                "--lora-output-repo",
-                "",
                 "--learning-rate",
                 str(GRPO_LR),
                 "--epochs",
@@ -724,7 +733,7 @@ def job_command(action: str, args: argparse.Namespace) -> list[str]:
         )
         if args.max_steps > 0:
             base.extend(["--max-steps", str(args.max_steps)])
-        return base
+        return ensure_non_empty_command(base)
 
     if action == "merge-bf16":
         base.extend(
@@ -740,8 +749,6 @@ def job_command(action: str, args: argparse.Namespace) -> list[str]:
                 BASE_MODEL,
                 "--adapter-repo",
                 OUTPUT_REPO,
-                "--adapter-subdir",
-                args.adapter_subdir,
                 "--merged-repo",
                 OUTPUT_REPO,
                 "--lora-repo",
@@ -752,7 +759,8 @@ def job_command(action: str, args: argparse.Namespace) -> list[str]:
                 "5GB",
             ]
         )
-        return base
+        extend_optional(base, "--adapter-subdir", args.adapter_subdir)
+        return ensure_non_empty_command(base)
 
     raise ValueError(f"Unknown action: {action}")
 
