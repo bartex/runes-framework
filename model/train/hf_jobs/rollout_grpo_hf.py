@@ -65,7 +65,8 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--temperature", type=float, default=0.7)
     parser.add_argument("--top-p", type=float, default=0.95)
     parser.add_argument("--max-new-tokens", type=int, default=1024)
-    parser.add_argument("--batch-size", type=int, default=8)
+    parser.add_argument("--batch-size", type=int, default=16)
+    parser.add_argument("--save-every", type=int, default=250)
     parser.add_argument("--reasoning-strength", default="low")
     parser.add_argument("--no-push", action="store_true")
     args = parser.parse_args()
@@ -73,6 +74,8 @@ def parse_args() -> argparse.Namespace:
         parser.error("--group-size must be >= 1")
     if args.batch_size < 1:
         parser.error("--batch-size must be >= 1")
+    if args.save_every < 1:
+        parser.error("--save-every must be >= 1")
     if args.temperature <= 0:
         parser.error("--temperature must be > 0")
     if not 0.0 < args.top_p <= 1.0:
@@ -133,6 +136,46 @@ def ensure_private_repo(api: HfApi, repo_id: str, repo_type: str) -> None:
 
 def resolve_output_subdir(output_subdir: str) -> str:
     return output_subdir.strip("/")
+
+
+def resolve_repo_file_path(output_subdir: str, filename: str) -> str:
+    subdir = resolve_output_subdir(output_subdir)
+    if not subdir:
+        return filename
+    return f"{subdir}/{filename}"
+
+
+def should_upload_checkpoint(done: int, next_checkpoint: int, total: int) -> bool:
+    return done >= next_checkpoint and done < total
+
+
+def upload_rollout_checkpoint(
+    api: HfApi,
+    args: argparse.Namespace,
+    raw_path: Path,
+    *,
+    done: int,
+    total: int,
+) -> None:
+    api.upload_file(
+        path_or_fileobj=str(raw_path),
+        path_in_repo=resolve_repo_file_path(args.output_subdir, "raw_rollouts.jsonl"),
+        repo_id=args.output_repo,
+        repo_type=args.output_repo_type,
+        commit_message=f"Checkpoint Runes-1 GRPO rollouts ({done}/{total})",
+    )
+    print(
+        json.dumps(
+            {
+                "event": "rollout_checkpoint_uploaded",
+                "done": done,
+                "total": total,
+                "repo": args.output_repo,
+                "repo_type": args.output_repo_type,
+            }
+        ),
+        flush=True,
+    )
 
 
 def build_prompt_texts(
@@ -206,6 +249,7 @@ def build_rollout_summary(
         "top_p": args.top_p,
         "max_new_tokens": args.max_new_tokens,
         "batch_size": args.batch_size,
+        "save_every": args.save_every,
         "reasoning_strength": args.reasoning_strength,
         "started_at": started_at,
         "finished_at": finished_at,
@@ -230,6 +274,7 @@ def generate_rollouts(
     args: argparse.Namespace,
     device: torch.device,
     out_dir: Path,
+    checkpoint_fn: Any = None,
 ) -> list[dict[str, Any]]:
     eos_ids = resolve_eos_ids(tokenizer)
     pad_token_id = int(tokenizer.pad_token_id)
@@ -237,6 +282,7 @@ def generate_rollouts(
     out_dir.mkdir(parents=True, exist_ok=True)
     raw_path = out_dir / "raw_rollouts.jsonl"
     rollouts: list[dict[str, Any]] = []
+    next_checkpoint = args.save_every
 
     with raw_path.open("w", encoding="utf-8") as raw_file:
         for start_index in range(0, len(tasks), args.batch_size):
@@ -306,6 +352,13 @@ def generate_rollouts(
                 ),
                 flush=True,
             )
+            if checkpoint_fn is not None and should_upload_checkpoint(
+                len(rollouts), next_checkpoint, len(tasks)
+            ):
+                raw_file.flush()
+                checkpoint_fn(raw_path, len(rollouts), len(tasks))
+                while next_checkpoint <= len(rollouts):
+                    next_checkpoint += args.save_every
     return rollouts
 
 
@@ -347,8 +400,30 @@ def main() -> int:
 
     prompt_texts = build_prompt_texts(tokenizer, prompts, args.reasoning_strength)
     out_dir = Path(args.work_dir) / "grpo"
+    api: HfApi | None = None
+    checkpoint_fn = None
+    if not args.no_push:
+        api = HfApi(token=token)
+        ensure_private_repo(api, args.output_repo, args.output_repo_type)
+
+        def checkpoint_fn(raw_path: Path, done: int, total: int) -> None:
+            upload_rollout_checkpoint(
+                api,
+                args,
+                raw_path,
+                done=done,
+                total=total,
+            )
+
     rollouts = generate_rollouts(
-        model, tokenizer, prompt_texts, prompts, args, device, out_dir
+        model,
+        tokenizer,
+        prompt_texts,
+        prompts,
+        args,
+        device,
+        out_dir,
+        checkpoint_fn=checkpoint_fn,
     )
     summary = build_rollout_summary(
         rollouts,
@@ -367,8 +442,8 @@ def main() -> int:
     print(json.dumps(summary), flush=True)
 
     if not args.no_push:
-        api = HfApi(token=token)
-        ensure_private_repo(api, args.output_repo, args.output_repo_type)
+        if api is None:
+            raise RuntimeError("HfApi client was not initialized for push")
         path_in_repo = resolve_output_subdir(args.output_subdir)
         api.upload_folder(
             folder_path=str(out_dir),

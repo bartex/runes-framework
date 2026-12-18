@@ -33,7 +33,7 @@ TRAIN_TIMEOUT = "5h"
 EVAL_TIMEOUT = "90m"
 SMOKE_TIMEOUT = "20m"
 SMOKE_STEPS = 5
-GRPO_TIMEOUT = "45m"
+GRPO_TIMEOUT = "90m"
 GRPO_TRAIN_TIMEOUT = "60m"
 MERGE_TIMEOUT = "45m"
 GRPO_EPOCHS = 2
@@ -44,7 +44,8 @@ GRPO_GROUP_SIZE = 4
 GRPO_TEMPERATURE = 0.7
 GRPO_TOP_P = 0.95
 GRPO_MAX_NEW_TOKENS = 1024
-GRPO_BATCH_SIZE = 8
+GRPO_BATCH_SIZE = 16
+GRPO_SAVE_EVERY = 250
 EVAL_LABELS = {
     "eval-base": "base",
     "eval-sft": "sft",
@@ -386,9 +387,9 @@ def build_plan(args: argparse.Namespace) -> dict[str, Any]:
         "runes-grpo-rollout",
         TRAIN_FLAVOR,
         train_price,
-        0.30,
-        0.50,
-        45.0 / 60.0,
+        0.40,
+        0.60,
+        90.0 / 60.0,
     )
     job_train_grpo = job_block(
         "runes-grpo-train",
@@ -675,6 +676,8 @@ def job_command(action: str, args: argparse.Namespace) -> list[str]:
                 str(GRPO_MAX_NEW_TOKENS),
                 "--batch-size",
                 str(GRPO_BATCH_SIZE),
+                "--save-every",
+                str(GRPO_SAVE_EVERY),
                 "--reasoning-strength",
                 REASONING_STRENGTH,
             ]

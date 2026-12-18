@@ -675,12 +675,13 @@ class LaunchGrpoTests(unittest.TestCase):
         self.assertTrue(
             any(part.endswith("rollout_grpo_hf.py") for part in rollout_cmd)
         )
-        self.assertEqual(rollout_cmd[rollout_cmd.index("--timeout") + 1], "45m")
+        self.assertEqual(rollout_cmd[rollout_cmd.index("--timeout") + 1], "90m")
         self.assertEqual(rollout_cmd[rollout_cmd.index("--group-size") + 1], "4")
         self.assertEqual(rollout_cmd[rollout_cmd.index("--temperature") + 1], "0.7")
         self.assertEqual(rollout_cmd[rollout_cmd.index("--top-p") + 1], "0.95")
         self.assertEqual(rollout_cmd[rollout_cmd.index("--max-new-tokens") + 1], "1024")
-        self.assertEqual(rollout_cmd[rollout_cmd.index("--batch-size") + 1], "8")
+        self.assertEqual(rollout_cmd[rollout_cmd.index("--batch-size") + 1], "16")
+        self.assertEqual(rollout_cmd[rollout_cmd.index("--save-every") + 1], "250")
         self.assertEqual(rollout_cmd[rollout_cmd.index("--output-subdir") + 1], "grpo")
         self.assertTrue(any(part.endswith("train_grpo_hf.py") for part in train_cmd))
         self.assertEqual(train_cmd[train_cmd.index("--timeout") + 1], "60m")
@@ -964,9 +965,43 @@ class RolloutScriptTests(unittest.TestCase):
         self.assertEqual(args.temperature, 0.7)
         self.assertEqual(args.top_p, 0.95)
         self.assertEqual(args.max_new_tokens, 1024)
-        self.assertEqual(args.batch_size, 8)
+        self.assertEqual(args.batch_size, 16)
+        self.assertEqual(args.save_every, 250)
         self.assertEqual(args.output_subdir, "grpo")
         self.assertEqual(args.output_repo_type, "dataset")
+
+    def test_checkpoint_path_and_trigger(self) -> None:
+        self.assertEqual(
+            rollout_grpo_hf.resolve_repo_file_path("grpo", "raw_rollouts.jsonl"),
+            "grpo/raw_rollouts.jsonl",
+        )
+        self.assertEqual(
+            rollout_grpo_hf.resolve_repo_file_path("/", "raw_rollouts.jsonl"),
+            "raw_rollouts.jsonl",
+        )
+        self.assertFalse(rollout_grpo_hf.should_upload_checkpoint(249, 250, 1000))
+        self.assertTrue(rollout_grpo_hf.should_upload_checkpoint(256, 250, 1000))
+        self.assertFalse(rollout_grpo_hf.should_upload_checkpoint(1000, 250, 1000))
+
+    def test_upload_rollout_checkpoint(self) -> None:
+        uploads: list[dict[str, object]] = []
+
+        class FakeCheckpointApi:
+            def upload_file(self, **kwargs: object) -> None:
+                uploads.append(kwargs)
+
+        args = parse_rollout_args([])
+        rollout_grpo_hf.upload_rollout_checkpoint(
+            FakeCheckpointApi(),
+            args,
+            Path("/tmp/raw_rollouts.jsonl"),
+            done=250,
+            total=1000,
+        )
+        self.assertEqual(len(uploads), 1)
+        self.assertEqual(uploads[0]["path_in_repo"], "grpo/raw_rollouts.jsonl")
+        self.assertEqual(uploads[0]["repo_type"], "dataset")
+        self.assertIn("250/1000", str(uploads[0]["commit_message"]))
 
     def test_build_rollout_tasks_and_trim(self) -> None:
         tasks = rollout_grpo_hf.build_rollout_tasks(2, 4)
