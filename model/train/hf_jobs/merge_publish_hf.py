@@ -7,25 +7,33 @@ import argparse
 import json
 import os
 import shutil
-import sys
 import time
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-SCRIPT_DIR = Path(__file__).resolve().parent
-if str(SCRIPT_DIR) not in sys.path:
-    sys.path.insert(0, str(SCRIPT_DIR))
-
 import torch
 from huggingface_hub import HfApi, hf_hub_download
-from huggingface_hub.errors import EntryNotFoundError
+from huggingface_hub.errors import EntryNotFoundError, RepositoryNotFoundError
 from peft import PeftModel
-from train_sft_hf import ensure_private_model_repo
 from transformers import AutoModelForImageTextToText, AutoTokenizer
 
 REQUIRED_ADAPTER_FILES = ["adapter_config.json", "adapter_model.safetensors"]
 OPTIONAL_ADAPTER_FILES = ["README.md"]
+
+
+def ensure_private_model_repo(api: HfApi, repo_id: str) -> None:
+    try:
+        info = api.repo_info(repo_id=repo_id, repo_type="model")
+    except RepositoryNotFoundError:
+        info = None
+    if info is None:
+        api.create_repo(repo_id=repo_id, repo_type="model", private=True, exist_ok=True)
+        return
+    if not getattr(info, "private", False):
+        raise RuntimeError(
+            f"Output repo {repo_id} exists and is public; refusing to push a private adapter there"
+        )
 
 
 def parse_args() -> argparse.Namespace:

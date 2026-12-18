@@ -6,24 +6,45 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
 import statistics
-import sys
 import time
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-SCRIPT_DIR = Path(__file__).resolve().parent
-if str(SCRIPT_DIR) not in sys.path:
-    sys.path.insert(0, str(SCRIPT_DIR))
-
 import torch
-from eval_bench_hf import resolve_eos_ids
 from huggingface_hub import HfApi, hf_hub_download
 from huggingface_hub.errors import RepositoryNotFoundError
 from peft import PeftModel
-from text_cleanup import clean_output
 from transformers import AutoModelForImageTextToText, AutoTokenizer
+
+REASONING_CHANNEL_RE = re.compile(
+    r"(?:<\|start\|>)?\s*(?:assistant\s+)?to=self\s*<\|message\|>.*?<\|eom\|>",
+    re.DOTALL,
+)
+ASSISTANT_HEADER_RE = re.compile(
+    r"^\s*(?:<\|start\|>)?\s*(?:assistant\s+)?to=(?:user|self)\s*<\|message\|>\s*"
+)
+THINK_RE = re.compile(r"<think>.*?</think>", re.DOTALL)
+SPECIAL_TOKEN_RE = re.compile(r"<\|[^>]+\|>")
+
+
+def clean_output(raw_output: str) -> str:
+    text = REASONING_CHANNEL_RE.sub("", raw_output)
+    text = THINK_RE.sub("", text)
+    text = ASSISTANT_HEADER_RE.sub("", text)
+    text = SPECIAL_TOKEN_RE.sub("", text)
+    return text.strip()
+
+
+def resolve_eos_ids(tokenizer: Any) -> list[int]:
+    eos_ids: list[int] = []
+    for stop_token in ("<|eot|>", "<|end_of_text|>"):
+        token_id = tokenizer.convert_tokens_to_ids(stop_token)
+        if isinstance(token_id, int) and token_id >= 0 and token_id not in eos_ids:
+            eos_ids.append(token_id)
+    return eos_ids
 
 
 def parse_args() -> argparse.Namespace:

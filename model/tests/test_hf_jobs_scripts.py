@@ -3,9 +3,13 @@
 
 from __future__ import annotations
 
+import ast
 import importlib.machinery
 import json
 import math
+import os
+import shutil
+import subprocess
 import sys
 import tempfile
 import types
@@ -1248,6 +1252,120 @@ class ScoreBenchComparisonTests(unittest.TestCase):
         self.assertIn("sft", output)
         self.assertIn("grpo", output)
         self.assertIn("0.9700", output)
+
+
+HF_JOB_SCRIPTS = [
+    "train_sft_hf.py",
+    "eval_bench_hf.py",
+    "rollout_grpo_hf.py",
+    "train_grpo_hf.py",
+    "merge_publish_hf.py",
+]
+ALLOWED_THIRD_PARTY_IMPORTS = {
+    "torch",
+    "huggingface_hub",
+    "peft",
+    "transformers",
+}
+
+
+class HfJobIsolationTests(unittest.TestCase):
+    def test_scripts_have_only_stdlib_and_pinned_dependency_imports(self) -> None:
+        for script_name in HF_JOB_SCRIPTS:
+            source = (HF_JOBS_DIR / script_name).read_text(encoding="utf-8")
+            tree = ast.parse(source, filename=script_name)
+            roots: set[str] = set()
+            for node in ast.walk(tree):
+                if isinstance(node, ast.Import):
+                    for alias in node.names:
+                        roots.add(alias.name.split(".")[0])
+                elif (
+                    isinstance(node, ast.ImportFrom) and node.level == 0 and node.module
+                ):
+                    roots.add(node.module.split(".")[0])
+            allowed = set(sys.stdlib_module_names) | ALLOWED_THIRD_PARTY_IMPORTS
+            unexpected = sorted(roots - allowed)
+            self.assertEqual(
+                unexpected,
+                [],
+                msg=f"{script_name} imports non-self-contained modules: {unexpected}",
+            )
+
+    def write_missing_dependency_stubs(self, stubs_dir: Path) -> None:
+        if real_torch is None:
+            (stubs_dir / "torch.py").write_text(
+                '__version__ = "stub"\n', encoding="utf-8"
+            )
+        if real_transformers is None:
+            (stubs_dir / "transformers.py").write_text(
+                "AutoModelForImageTextToText = object\n"
+                "AutoTokenizer = object\n"
+                "def get_cosine_schedule_with_warmup(*args, **kwargs):\n"
+                "    return None\n",
+                encoding="utf-8",
+            )
+        if real_peft is None:
+            (stubs_dir / "peft.py").write_text(
+                "__version__ = '0.0.0-stub'\n"
+                "class LoraConfig:\n"
+                "    def __init__(self, *args, **kwargs):\n"
+                "        pass\n"
+                "def get_peft_model(model, config):\n"
+                "    return model\n"
+                "class PeftModel:\n"
+                "    pass\n"
+                "class PeftMixedModel:\n"
+                "    pass\n"
+                "class PeftConfig:\n"
+                "    pass\n",
+                encoding="utf-8",
+            )
+        if real_huggingface_hub is None:
+            hub_dir = stubs_dir / "huggingface_hub"
+            hub_dir.mkdir(parents=True, exist_ok=True)
+            (hub_dir / "__init__.py").write_text(
+                "class HfApi:\n"
+                "    pass\n"
+                "def hf_hub_download(*args, **kwargs):\n"
+                "    return None\n",
+                encoding="utf-8",
+            )
+            (hub_dir / "errors.py").write_text(
+                "class RepositoryNotFoundError(Exception):\n"
+                "    pass\n"
+                "class EntryNotFoundError(Exception):\n"
+                "    pass\n",
+                encoding="utf-8",
+            )
+
+    def test_scripts_run_help_from_isolated_directory(self) -> None:
+        for script_name in HF_JOB_SCRIPTS:
+            with tempfile.TemporaryDirectory() as tmp:
+                tmp_path = Path(tmp)
+                script_dir = tmp_path / "script"
+                script_dir.mkdir()
+                stubs_dir = tmp_path / "stubs"
+                stubs_dir.mkdir()
+                self.write_missing_dependency_stubs(stubs_dir)
+                isolated_script = script_dir / script_name
+                shutil.copy2(HF_JOBS_DIR / script_name, isolated_script)
+                env = dict(os.environ)
+                env["PYTHONPATH"] = str(stubs_dir)
+                result = subprocess.run(
+                    [sys.executable, str(isolated_script), "--help"],
+                    cwd=script_dir,
+                    env=env,
+                    capture_output=True,
+                    text=True,
+                    timeout=60,
+                    check=False,
+                )
+            self.assertEqual(
+                result.returncode,
+                0,
+                msg=f"{script_name} failed standalone --help:\n{result.stderr}",
+            )
+            self.assertIn("usage:", result.stdout.lower())
 
 
 if __name__ == "__main__":
