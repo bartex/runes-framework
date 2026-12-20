@@ -384,6 +384,7 @@ export function RunesBar({
   );
   const [drawerHovered, setDrawerHovered] = useState(false);
   const [submittedPrompt, setSubmittedPrompt] = useState<string | null>(null);
+  const [submittedPresetId, setSubmittedPresetId] = useState<string | undefined>(undefined);
   const recentPrompts = useSyncExternalStore(
     subscribePreferences,
     getRecentPromptsSnapshot,
@@ -471,31 +472,25 @@ export function RunesBar({
       dispatchPanel({ type: "dismiss" });
       setVoiceNotice(null);
       setSubmittedPrompt(trimmed);
+      setSubmittedPresetId(preset);
       rememberPromptPreference(trimmed);
+      clearPrompt();
 
-      const activated = await onCompile({
+      await onCompile({
         prompt: trimmed,
         presetId: preset,
         mode: forcedMode ?? effectiveCompileMode("live", hostingMode),
         modelSlot: DEFAULT_MODEL_SLOT,
       });
-
-      if (activated) {
-        clearPrompt();
-      }
     },
     [clearPrompt, compiling, hostingMode, onCompile, voice.phase],
   );
 
   const activateResult = useCallback(
     async (result: CompileResult) => {
-      const activated = await onActivate(result);
-
-      if (activated) {
-        clearPrompt();
-      }
+      await onActivate(result);
     },
-    [clearPrompt, onActivate],
+    [onActivate],
   );
 
   const cancelVoice = useCallback(() => {
@@ -1197,11 +1192,11 @@ export function RunesBar({
               >
                 <span className="dot" style={{ background: "var(--brand-bad)" }} />
                 <span className="flex-1">{compileError}</span>
-                {presetId !== undefined && !offline ? (
+                {submittedPresetId !== undefined && submittedPrompt !== null && !offline ? (
                   <button
                     type="button"
                     className="btn btn--ghost btn--sm"
-                    onClick={() => void runCompile(prompt, presetId, "preset")}
+                    onClick={() => void runCompile(submittedPrompt, submittedPresetId, "preset")}
                   >
                     Run the instant preset instead
                   </button>
