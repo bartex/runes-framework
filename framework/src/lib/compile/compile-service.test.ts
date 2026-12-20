@@ -1,7 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { IN_MEMORY_DATABASE, openDatabase, type RunesDatabase } from "@/lib/db/connection";
+import type { VerifyResult } from "@/lib/runes/engine";
 import type { ServiceResult } from "@/lib/server/result";
-import { compileDiff, type CompileRequest } from "./compile-service";
+import { buildRepairMessage, compileDiff, type CompileRequest } from "./compile-service";
 import { RateLimiter } from "./rate-limit";
 
 const SESSION = "77777777-7777-4777-8777-777777777777";
@@ -459,6 +460,31 @@ describe("one-shot verify() repair", () => {
     expect(result.metrics).toMatchObject({ attempts: 1, repaired: false });
   });
 
+  it("repairs a schema-invalid diff once, with the block config hint", async () => {
+    process.env.FIREWORKS_API_KEY = "test-key";
+    const whereDiff = {
+      summary: "Only T13",
+      ops: [
+        {
+          op: "update_dashboard_block",
+          blockId: "pressure_kpi",
+          changes: { config: { where: { asset: "T13" } }, metricKey: 7 },
+        },
+      ],
+    };
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(completionWith(whereDiff, 400))
+      .mockResolvedValueOnce(completionWith(fixedDiff, 480));
+    vi.stubGlobal("fetch", fetchMock);
+
+    const result = unwrap(await compileDiff(database, SESSION, request({ prompt: "Only T13" })));
+
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(result.verification.ok).toBe(true);
+    expect(result.metrics).toMatchObject({ attempts: 2, repaired: true });
+  });
+
   it("does not retry a diff that already passes verify()", async () => {
     process.env.FIREWORKS_API_KEY = "test-key";
     const fetchMock = vi.fn().mockResolvedValue(completionWith(fixedDiff, 400));
@@ -468,5 +494,58 @@ describe("one-shot verify() repair", () => {
 
     expect(fetchMock).toHaveBeenCalledOnce();
     expect(result.metrics).toMatchObject({ attempts: 1, repaired: false });
+  });
+});
+
+describe("buildRepairMessage hints", () => {
+  function failedWith(code: string, message: string): VerifyResult {
+    return {
+      ok: false,
+      checks: [],
+      errors: [{ check: "schema", code, message, path: "ops[0]" }],
+      warnings: [],
+    };
+  }
+
+  it("lists the exact field types for a bad add_field type", () => {
+    const message = buildRepairMessage(
+      failedWith("invalid_diff_schema", "ops.0.field.type: Invalid option"),
+    );
+
+    expect(message).toContain('"datetime" for timestamps');
+    expect(message).toContain('{"op":"add_field","entityId","field":');
+  });
+
+  it("asks for a defaultValue or an optional field when records exist", () => {
+    const message = buildRepairMessage(
+      failedWith("required_field_without_default", "Required field needs a defaultValue"),
+    );
+
+    expect(message).toContain("set required to false, or give the field a defaultValue");
+  });
+
+  it("names the timeseries assetIds filter for an unknown config key", () => {
+    const message = buildRepairMessage(
+      failedWith("invalid_diff_schema", 'ops.0.block.config: Unrecognized key: "where"'),
+    );
+
+    expect(message).toContain("assetIds? (array of asset ids or names");
+  });
+
+  it("points block_missing at add_dashboard_block", () => {
+    const message = buildRepairMessage(
+      failedWith("block_missing", 'Cannot update unknown dashboard block "active_alarms"'),
+    );
+
+    expect(message).toContain("use add_dashboard_block");
+    expect(message).toContain("without overlapping any existing blocks");
+  });
+
+  it("adds no hint for errors it has no advice for", () => {
+    const message = buildRepairMessage(failedWith("block_overlap", "Blocks overlap"));
+
+    expect(message).toBe(
+      "Your previous diff failed verify(): block_overlap: Blocks overlap. Return a corrected Atomic Graph Diff JSON that fixes this error without overlapping any existing blocks.",
+    );
   });
 });

@@ -3,6 +3,7 @@ import { SqliteDataSource } from "@/lib/db/sqlite-datasource";
 import { ensureSession, getCurrentVersion } from "@/lib/db/session-store";
 import { industrialPlantPreset } from "@/lib/presets/industrial-plant";
 import { inspect, verify, type VerifyResult } from "@/lib/runes/engine";
+import type { VerifyIssue } from "@/lib/runes/integrity";
 import { formatLiveMetrics, summarizeLiveMetrics } from "@/lib/runes/live-metrics";
 import { fail, succeed, type ServiceResult } from "@/lib/server/result";
 import {
@@ -128,21 +129,76 @@ interface RepairInput {
   verifyDiff: (diff: unknown) => VerifyResult;
 }
 
+const BLOCK_CONFIG_ERROR_CODE = "invalid_block_config";
+const BLOCK_MISSING_CODE = "block_missing";
+const REQUIRED_FIELD_CODE = "required_field_without_default";
+
+const FIELD_HINT =
+  'Field types are exactly "string" | "number" | "boolean" | "enum" | "datetime" | "reference"; ' +
+  'use "datetime" for timestamps and dates. add_field shape: ' +
+  '{"op":"add_field","entityId","field":{"id","label","type","required","defaultValue"?,"enumValues"?}}.';
+
+const REQUIRED_FIELD_HINT =
+  "The entity already has records: set required to false, or give the field a defaultValue.";
+
+const BLOCK_CONFIG_HINT =
+  "Block config keys are strict. timeseries config: unit?, threshold?, color?, " +
+  "assetIds? (array of asset ids or names, to show only those assets). " +
+  "kpi config: aggregate?, where?, unit?, color?. " +
+  "entity_table config: columns?, sortBy?, sortDirection? (asc|desc). " +
+  "alarm_table config: severityField?, statusField?. action_form config: actionId, fields?.";
+
+const BLOCK_MISSING_HINT =
+  "That block is not in the current graph: use add_dashboard_block with a free position, " +
+  "not update_dashboard_block.";
+
+const FIELD_ERROR_PATTERN = /\bfield\b|\.type\b|enum value|Invalid option/i;
+const CONFIG_ERROR_PATTERN = /\bconfig\b/i;
+
 function shouldRepair(verification: VerifyResult): boolean {
-  if (verification.ok) {
-    return false;
+  return !verification.ok;
+}
+
+function repairHints(errors: readonly VerifyIssue[]): string[] {
+  const hints = new Set<string>();
+
+  for (const error of errors) {
+    const isSchemaError = error.code === SCHEMA_ERROR_CODE;
+    const isConfigError = error.code === BLOCK_CONFIG_ERROR_CODE;
+
+    if (isConfigError || (isSchemaError && CONFIG_ERROR_PATTERN.test(error.message))) {
+      hints.add(BLOCK_CONFIG_HINT);
+    }
+
+    if (isSchemaError && FIELD_ERROR_PATTERN.test(error.message)) {
+      hints.add(FIELD_HINT);
+    }
+
+    if (error.code === REQUIRED_FIELD_CODE) {
+      hints.add(REQUIRED_FIELD_HINT);
+    }
+
+    if (error.code === BLOCK_MISSING_CODE) {
+      hints.add(BLOCK_MISSING_HINT);
+    }
   }
 
-  return !verification.errors.some((error) => error.code === SCHEMA_ERROR_CODE);
+  return [...hints];
 }
 
 export function buildRepairMessage(verification: VerifyResult): string {
-  const failures = verification.errors
-    .slice(0, MAX_REPAIR_ERRORS)
-    .map((error) => `${error.code}: ${error.message}`)
-    .join("; ");
+  const errors = verification.errors.slice(0, MAX_REPAIR_ERRORS);
+  const failures = errors.map((error) => `${error.code}: ${error.message}`).join("; ");
+  const hints = repairHints(errors);
+  const base = `Your previous diff failed verify(): ${failures}.`;
+  const request =
+    "Return a corrected Atomic Graph Diff JSON that fixes this error without overlapping any existing blocks.";
 
-  return `Your previous diff failed verify(): ${failures}. Return a corrected Atomic Graph Diff JSON that fixes this error without overlapping any existing blocks.`;
+  if (hints.length === 0) {
+    return `${base} ${request}`;
+  }
+
+  return `${base} ${hints.join(" ")} ${request}`;
 }
 
 async function attemptRepair(input: RepairInput): Promise<LiveAttempt | null> {
