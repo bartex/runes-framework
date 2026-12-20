@@ -1722,6 +1722,9 @@ class ModalServeTests(unittest.TestCase):
             def uv_pip_install(self, *args: object, **kwargs: object) -> FakeImage:
                 return self
 
+            def apt_install(self, *args: object, **kwargs: object) -> FakeImage:
+                return self
+
         class FakeVolume:
             def __init__(self, name: str) -> None:
                 self.name = name
@@ -1766,6 +1769,7 @@ class ModalServeTests(unittest.TestCase):
                 "Secret": FakeSecret,
                 "concurrent": passthrough_decorator,
                 "web_server": passthrough_decorator,
+                "asgi_app": passthrough_decorator,
             },
         )
 

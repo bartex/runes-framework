@@ -2,9 +2,14 @@ from __future__ import annotations
 
 import shutil
 import subprocess
+import time
 from pathlib import Path
+from typing import TYPE_CHECKING, Annotated
 
 import modal
+
+if TYPE_CHECKING:
+    import numpy as np
 
 APP_NAME = "runes-1-vllm"
 MODEL_REPO = "bartdarebel/runes-1-30b"
@@ -130,3 +135,213 @@ def download_weights() -> str:
 def serve() -> None:
     command = build_serve_command(resolve_vllm_binary())
     subprocess.Popen(command)
+
+
+STT_MODEL_REPO = "onnx-community/whisper-large-v3-turbo"
+STT_CUDA_IMAGE = "nvidia/cuda:12.8.1-cudnn-runtime-ubuntu24.04"
+STT_GPU_TYPE = "L4"
+STT_SAMPLE_RATE = 16000
+STT_MAX_AUDIO_BYTES = 10 * 1024 * 1024
+STT_MAX_AUDIO_SECONDS = 60.0
+
+STT_IMAGE = (
+    modal.Image.from_registry(STT_CUDA_IMAGE, add_python="3.12")
+    .apt_install("ffmpeg")
+    .uv_pip_install(
+        "onnxruntime-gpu",
+        "optimum[onnxruntime-gpu]",
+        "transformers",
+        "huggingface_hub>=1.33.0",
+        "fastapi",
+        "python-multipart",
+        "numpy",
+    )
+    .env(
+        {
+            "HF_HOME": HF_CACHE_MOUNT,
+            "HF_XET_HIGH_PERFORMANCE": "1",
+            "PYTHONUNBUFFERED": "1",
+        }
+    )
+)
+
+_STT_STATE: dict[str, object] = {}
+
+
+def decode_audio_to_pcm(audio_bytes: bytes) -> np.ndarray:
+    import numpy as np
+
+    if not audio_bytes:
+        raise ValueError("empty audio upload")
+    if len(audio_bytes) > STT_MAX_AUDIO_BYTES:
+        raise ValueError("audio upload exceeds 10 MB")
+
+    command = [
+        "ffmpeg",
+        "-hide_banner",
+        "-loglevel",
+        "error",
+        "-i",
+        "pipe:0",
+        "-f",
+        "f32le",
+        "-acodec",
+        "pcm_f32le",
+        "-ar",
+        str(STT_SAMPLE_RATE),
+        "-ac",
+        "1",
+        "pipe:1",
+    ]
+    result = subprocess.run(
+        command, input=audio_bytes, capture_output=True, check=False
+    )
+    if result.returncode != 0:
+        detail = result.stderr.decode("utf-8", errors="replace")[:400]
+        raise ValueError(f"ffmpeg failed to decode audio: {detail}")
+
+    samples = np.frombuffer(result.stdout, dtype=np.float32)
+    if samples.size == 0:
+        raise ValueError("decoded audio is empty")
+    duration_seconds = samples.size / STT_SAMPLE_RATE
+    if duration_seconds > STT_MAX_AUDIO_SECONDS:
+        raise ValueError("audio exceeds 60 seconds")
+    return samples
+
+
+def select_stt_provider() -> str:
+    import onnxruntime as ort
+
+    providers = ort.get_available_providers()
+    if "CUDAExecutionProvider" in providers:
+        return "CUDAExecutionProvider"
+    return "CPUExecutionProvider"
+
+
+def load_stt_pipeline() -> tuple[object, object, str]:
+    if "model" in _STT_STATE:
+        return _STT_STATE["model"], _STT_STATE["processor"], _STT_STATE["provider"]
+
+    from optimum.onnxruntime import ORTModelForSpeechSeq2Seq
+    from transformers import AutoProcessor
+
+    provider = select_stt_provider()
+    processor = AutoProcessor.from_pretrained(STT_MODEL_REPO)
+    try:
+        model = ORTModelForSpeechSeq2Seq.from_pretrained(
+            STT_MODEL_REPO, provider=provider
+        )
+    except Exception:
+        if provider == "CPUExecutionProvider":
+            raise
+        provider = "CPUExecutionProvider"
+        model = ORTModelForSpeechSeq2Seq.from_pretrained(
+            STT_MODEL_REPO, provider=provider
+        )
+
+    _STT_STATE["model"] = model
+    _STT_STATE["processor"] = processor
+    _STT_STATE["provider"] = provider
+    return model, processor, provider
+
+
+def transcribe_pcm(samples: np.ndarray) -> str:
+    model, processor, _provider = load_stt_pipeline()
+    inputs = processor(samples, sampling_rate=STT_SAMPLE_RATE, return_tensors="pt")
+    forced_decoder_ids = processor.get_decoder_prompt_ids(
+        language="en", task="transcribe"
+    )
+    generated = model.generate(
+        inputs.input_features, forced_decoder_ids=forced_decoder_ids
+    )
+    text = processor.batch_decode(generated, skip_special_tokens=True)[0]
+    return text.strip()
+
+
+def create_stt_app():
+    from fastapi import FastAPI, File, Form, UploadFile
+    from fastapi.responses import JSONResponse
+
+    api = FastAPI(title="runes-1-stt")
+
+    @api.get("/health")
+    def health() -> dict[str, str]:
+        return {"status": "ok", "model": STT_MODEL_REPO}
+
+    @api.get("/v1/models")
+    def models() -> dict[str, object]:
+        return {
+            "object": "list",
+            "data": [{"id": STT_MODEL_REPO, "object": "model", "owned_by": "runes"}],
+        }
+
+    @api.post("/v1/audio/transcriptions")
+    async def transcribe(
+        file: Annotated[UploadFile, File(...)],
+        model: Annotated[str, Form()] = "",
+        language: Annotated[str, Form()] = "",
+    ):
+        started = time.perf_counter()
+        audio_bytes = await file.read(STT_MAX_AUDIO_BYTES + 1)
+        if len(audio_bytes) > STT_MAX_AUDIO_BYTES:
+            return JSONResponse(
+                status_code=413,
+                content={
+                    "error": {
+                        "message": "audio upload exceeds 10 MB",
+                        "type": "invalid_request_error",
+                    }
+                },
+            )
+
+        try:
+            samples = decode_audio_to_pcm(audio_bytes)
+        except ValueError as exc:
+            return JSONResponse(
+                status_code=400,
+                content={
+                    "error": {"message": str(exc), "type": "invalid_request_error"}
+                },
+            )
+
+        text = transcribe_pcm(samples)
+        latency_ms = round((time.perf_counter() - started) * 1000.0, 1)
+        return {
+            "text": text,
+            "language": "en",
+            "model": STT_MODEL_REPO,
+            "latency_ms": latency_ms,
+        }
+
+    return api
+
+
+@app.function(
+    image=STT_IMAGE,
+    gpu=STT_GPU_TYPE,
+    volumes={HF_CACHE_MOUNT: hf_cache},
+    min_containers=MIN_CONTAINERS,
+    max_containers=MAX_CONTAINERS,
+    scaledown_window=SCALEDOWN_WINDOW,
+    timeout=DOWNLOAD_TIMEOUT,
+    startup_timeout=STARTUP_TIMEOUT,
+)
+@modal.asgi_app()
+def stt():
+    load_stt_pipeline()
+    return create_stt_app()
+
+
+@app.function(
+    image=DOWNLOAD_IMAGE,
+    volumes=VOLUMES,
+    timeout=DOWNLOAD_TIMEOUT,
+    cpu=4,
+    memory=8192,
+)
+def download_stt_weights() -> str:
+    from huggingface_hub import snapshot_download
+
+    snapshot_path = snapshot_download(STT_MODEL_REPO)
+    hf_cache.commit()
+    return snapshot_path
