@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="framework/docs/logo.svg" width="120" alt="Runes" />
+  <img src="docs/logo.svg" width="120" alt="Runes" />
 </p>
 
 <h1 align="center">Runes</h1>
@@ -7,15 +7,15 @@
 <p align="center">Turn live data into verified UI, forms, and backend rules in seconds using a TypeScript runtime and an open-weight model.</p>
 
 <p align="center">
-  <a href="framework/docs/index.mdx">Documentation</a> ·
-  <a href="framework/docs/getting-started.mdx">Quickstart</a> ·
+  <a href="docs/index.mdx">Documentation</a> ·
+  <a href="docs/getting-started.mdx">Quickstart</a> ·
   <a href="https://huggingface.co/bartdarebel/runes-1-30b">Runes-1 Model</a> ·
-  <a href="framework/docs/ARCHITECTURE.md">Architecture</a> ·
-  <a href="framework/docs/limits.mdx">Limits</a>
+  <a href="docs/ARCHITECTURE.md">Architecture</a> ·
+  <a href="docs/limits.mdx">Limits</a>
 </p>
 
 <p align="center">
-  <img src="framework/docs/diagrams/how-it-works.svg" width="740" alt="How Runes works: one sentence to a verified live change" />
+  <img src="docs/diagrams/how-it-works.svg" width="740" alt="How Runes works: one sentence to a verified live change" />
 </p>
 
 Describe a change in one sentence. Runes keeps the whole app in a versioned JSON graph, the
@@ -23,7 +23,7 @@ Runes-1 model returns one small diff, `verify()` checks it in-process, and the r
 live as the next version. Open forms keep their drafts, and one click rolls back.
 
 <p align="center">
-  <img src="framework/docs/diagrams/in-the-browser.svg" width="740" alt="The Runes app in a browser: the RunesBar sends one sentence, Runes-1 answers with a typed diff, verify checks it, and the canvas redraws" />
+  <img src="docs/diagrams/in-the-browser.svg" width="740" alt="The Runes app in a browser: the RunesBar sends one sentence, Runes-1 answers with a typed diff, verify checks it, and the canvas redraws" />
 </p>
 
 ## Getting Started
@@ -37,18 +37,18 @@ npm run dev   # http://localhost:3000
 
 With no model endpoint configured, the app starts in Offline mode and the demo presets still run.
 To connect a model, serve Runes-1 with vLLM FP8. Full steps are in the
-[Quickstart](framework/docs/getting-started.mdx).
+[Quickstart](docs/getting-started.mdx).
 
 ## Documentation
 
-- [Docs home](framework/docs/index.mdx): Runes in 30 seconds and all starting paths.
-- [Quickstart](framework/docs/getting-started.mdx): run locally, swap the seed, load data.
-- [Connect your data](framework/docs/core-concepts/data-sources.mdx): `RunesDataSource`,
+- [Docs home](docs/index.mdx): Runes in 30 seconds and all starting paths.
+- [Quickstart](docs/getting-started.mdx): run locally, swap the seed, load data.
+- [Connect your data](docs/core-concepts/data-sources.mdx): `RunesDataSource`,
   `POST /api/ingest` and live metrics.
-- [Verify](framework/docs/core-concepts/verify.mdx): the 11 deterministic checks and error codes.
-- [Hosting](framework/docs/hosting.mdx): vLLM FP8, Fireworks, SGLang and voice STT.
-- [Deploying](framework/docs/deploying.mdx): production build, database, security model.
-- [Architecture](framework/docs/ARCHITECTURE.md): the full runtime contract.
+- [Verify](docs/core-concepts/verify.mdx): the 11 deterministic checks and error codes.
+- [Hosting](docs/hosting.mdx): vLLM FP8, Fireworks, SGLang and voice STT.
+- [Deploying](docs/deploying.mdx): production build, database, security model.
+- [Architecture](docs/ARCHITECTURE.md): the full runtime contract.
 
 ## Runes-1 Model & Benchmarks
 
@@ -77,7 +77,7 @@ from 36.9 s to 1.85 s and raises intent pass from 82.14% to 89.29%.
 | Path | What it is |
 | --- | --- |
 | `framework/` | TypeScript Application Graph runtime plus the Next.js 16 reference shell |
-| `framework/docs/` | Guides, API reference, architecture, diagrams and deployment notes |
+| `docs/` | Guides, API reference, architecture, diagrams and deployment notes |
 | `model/` | Runes-1 dataset builders, training jobs, `runes-bench` scenarios and results, Modal serving app |
 | `AGENTS.md` | Contributor notes, enforced boundaries and shared helpers |
 
@@ -105,7 +105,7 @@ cd model && uv run pytest  # includes the TypeScript and Python prompt parity ch
 - **Roadmap.** Muse Glimmer 1.5 shipped on December 18
   ([dev.meta.ai/models/muse-glimmer](https://dev.meta.ai/models/muse-glimmer)). Retraining Runes-1
   on it with the same dataset and `runes-bench` is the obvious next experiment. More in
-  [Limits](framework/docs/limits.mdx).
+  [Limits](docs/limits.mdx).
 
 ## License
 

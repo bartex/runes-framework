@@ -11,7 +11,7 @@ before you write code there.
 | `framework/` | TypeScript runtime for the Application Graph plus the Next.js 16 reference shell |
 | `framework/src/lib/runes/` | Engine: schema, `inspect()`, `verify()`, `apply()`, rollback, guards, data sources |
 | `framework/src/lib/compile/` | Model router, compile service, demo presets, `system-prompt.json` |
-| `framework/docs/` | User docs (MDX), `ARCHITECTURE.md`, deployment and limits |
+| `docs/` | User docs (MDX), `ARCHITECTURE.md`, deployment and limits |
 | `model/` | Runes-1 dataset builders, training jobs, `runes-bench`, Modal serving app, Python tests |
 | `README.md` | Project overview, benchmark table, quick start |
 
