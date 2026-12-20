@@ -5,7 +5,7 @@ import subprocess
 import tempfile
 import time
 from pathlib import Path
-from typing import TYPE_CHECKING, Annotated
+from typing import TYPE_CHECKING
 
 import modal
 
@@ -260,7 +260,7 @@ def transcribe_pcm(samples: np.ndarray) -> str:
 
 
 def create_stt_app():
-    from fastapi import FastAPI, File, Form, UploadFile
+    from fastapi import FastAPI, Request
     from fastapi.responses import JSONResponse
 
     api = FastAPI(title="runes-1-stt")
@@ -276,14 +276,23 @@ def create_stt_app():
             "data": [{"id": STT_MODEL_REPO, "object": "model", "owned_by": "runes"}],
         }
 
-    @api.post("/v1/audio/transcriptions")
-    async def transcribe(
-        file: Annotated[UploadFile, File(...)],
-        model: Annotated[str, Form()] = "",
-        language: Annotated[str, Form()] = "",
-    ):
+    async def transcribe(request):
         started = time.perf_counter()
-        audio_bytes = await file.read(STT_MAX_AUDIO_BYTES + 1)
+        form = await request.form()
+        upload = form.get("file")
+        read_upload = getattr(upload, "read", None)
+        if not callable(read_upload):
+            return JSONResponse(
+                status_code=400,
+                content={
+                    "error": {
+                        "message": "missing multipart file field",
+                        "type": "invalid_request_error",
+                    }
+                },
+            )
+
+        audio_bytes = await read_upload(STT_MAX_AUDIO_BYTES + 1)
         if len(audio_bytes) > STT_MAX_AUDIO_BYTES:
             return JSONResponse(
                 status_code=413,
@@ -314,6 +323,8 @@ def create_stt_app():
             "latency_ms": latency_ms,
         }
 
+    transcribe.__annotations__ = {"request": Request}
+    api.post("/v1/audio/transcriptions")(transcribe)
     return api
 
 

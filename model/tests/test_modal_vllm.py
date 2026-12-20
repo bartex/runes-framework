@@ -288,6 +288,48 @@ class TranscribeTests(unittest.TestCase):
         )
 
 
+class SttEndpointTests(unittest.TestCase):
+    def test_transcription_endpoint_accepts_multipart_upload(self) -> None:
+        try:
+            from fastapi.testclient import TestClient
+        except ImportError:
+            self.skipTest("fastapi is not installed")
+
+        samples = np.zeros(16000, dtype=np.float32)
+        decode_mock = Mock(return_value=samples)
+        transcribe_mock = Mock(return_value="open the alarms panel")
+        app = serve_module.create_stt_app()
+
+        with (
+            patch.object(serve_module, "decode_audio_to_pcm", decode_mock),
+            patch.object(serve_module, "transcribe_pcm", transcribe_mock),
+        ):
+            client = TestClient(app)
+            response = client.post(
+                "/v1/audio/transcriptions",
+                files={"file": ("command.wav", b"fake-wav-bytes", "audio/wav")},
+                data={"model": "Systran/faster-whisper-small.en", "language": "pl"},
+            )
+            missing_file = client.post(
+                "/v1/audio/transcriptions",
+                data={"model": "Systran/faster-whisper-small.en"},
+            )
+            health = client.get("/health")
+            models = client.get("/v1/models")
+
+        self.assertEqual(response.status_code, 200)
+        payload = response.json()
+        self.assertEqual(payload["text"], "open the alarms panel")
+        self.assertEqual(payload["language"], "en")
+        self.assertEqual(payload["model"], "Systran/faster-whisper-small.en")
+        self.assertIsInstance(payload["latency_ms"], float)
+        decode_mock.assert_called_once_with(b"fake-wav-bytes")
+        transcribe_mock.assert_called_once_with(samples)
+        self.assertEqual(missing_file.status_code, 400)
+        self.assertEqual(health.status_code, 200)
+        self.assertEqual(models.status_code, 200)
+
+
 class SttConfigTests(unittest.TestCase):
     def test_stt_constants(self) -> None:
         self.assertEqual(serve_module.STT_MODEL_REPO, "Systran/faster-whisper-small.en")
