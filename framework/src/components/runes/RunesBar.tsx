@@ -979,10 +979,8 @@ export function RunesBar({
     statusText = "Writing the diff";
   } else if (compileError !== null) {
     statusText = "No connection";
-  } else if (compileResult !== null) {
-    statusText = compileResult.verification.ok
-      ? `${passedChecks} of ${totalChecks} passed`
-      : "Verify failed";
+  } else if (compileResult !== null && !compileResult.verification.ok) {
+    statusText = "Verify failed";
   }
 
   const connectionTestTone =
