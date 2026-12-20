@@ -856,3 +856,89 @@ describe("evaluateWriteGuards", () => {
     expect(result.ok).toBe(true);
   });
 });
+
+describe("stale surface overrides after removals", () => {
+  const styled = applyOrThrow(
+    industrialPlantGraph,
+    diffWith(
+      {
+        op: "update_surface",
+        targetRuneId: "block_temperature_trend",
+        changes: { emphasis: "highlight" },
+      },
+      {
+        op: "update_surface",
+        targetRuneId: "block_pressure_kpi",
+        changes: { label: "Line pressure" },
+      },
+      { op: "update_surface", targetRuneId: "nav_alarms", changes: { accent: "#B4232A" } },
+    ),
+  );
+
+  function passedChecks(result: VerifyResult): number {
+    return result.checks.filter((check) => check.status === "passed").length;
+  }
+
+  it("removes a styled block and prunes its surface entry", () => {
+    const diff = diffWith({ op: "remove_dashboard_block", blockId: "temperature_trend" });
+    const result = verify(styled, diff, seedRecords);
+    const next = applyOrThrow(styled, diff);
+
+    expect(result.ok).toBe(true);
+    expect(passedChecks(result)).toBe(result.checks.length);
+    expect(result.checks).toHaveLength(11);
+    expect(next.surfaces).not.toHaveProperty("block_temperature_trend");
+    expect(next.surfaces).toHaveProperty("block_pressure_kpi");
+  });
+
+  it("clears every dashboard block even when several are styled", () => {
+    const ops = styled.dashboardBlocks.map((block) => ({
+      op: "remove_dashboard_block",
+      blockId: block.id,
+    }));
+    const diff = diffWith(...ops);
+    const result = verify(styled, diff, seedRecords);
+    const next = applyOrThrow(styled, diff);
+
+    expect(result.ok).toBe(true);
+    expect(passedChecks(result)).toBe(11);
+    expect(next.dashboardBlocks).toHaveLength(0);
+    expect(Object.keys(next.surfaces).filter((key) => key.startsWith("block_"))).toEqual([]);
+    expect(next.surfaces).toHaveProperty("nav_alarms");
+  });
+
+  it("prunes the surface of a removed nav item", () => {
+    const diff = diffWith({ op: "update_navigation", removeItemIds: ["alarms"] });
+    const result = verify(styled, diff, seedRecords);
+    const next = applyOrThrow(styled, diff);
+
+    expect(result.ok).toBe(true);
+    expect(passedChecks(result)).toBe(11);
+    expect(next.surfaces).not.toHaveProperty("nav_alarms");
+  });
+
+  it("still rejects an explicit update_surface on an unknown rune id", () => {
+    const result = verify(
+      styled,
+      diffWith({ op: "update_surface", targetRuneId: "block_ghost", changes: { hidden: true } }),
+      seedRecords,
+    );
+
+    expect(result.ok).toBe(false);
+    expect(errorCodes(result)).toContain("surface_not_registered");
+  });
+
+  it("still rejects styling a block in the same diff that removes it", () => {
+    const result = verify(
+      styled,
+      diffWith(
+        { op: "remove_dashboard_block", blockId: "pressure_kpi" },
+        { op: "update_surface", targetRuneId: "block_pressure_kpi", changes: { hidden: true } },
+      ),
+      seedRecords,
+    );
+
+    expect(result.ok).toBe(false);
+    expect(errorCodes(result)).toContain("surface_not_registered");
+  });
+});

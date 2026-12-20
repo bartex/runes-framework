@@ -82,19 +82,31 @@ export function findNavItem(graph: AppGraph, itemId: string): NavItem | undefine
   return graph.navigation.items.find((item) => item.id === itemId);
 }
 
+export function navRuneId(itemId: string): string {
+  return `nav_${itemId}`;
+}
+
+export function blockRuneId(blockId: string): string {
+  return `block_${blockId}`;
+}
+
+export function actionRuneId(actionId: string): string {
+  return `action_${actionId}`;
+}
+
 export function registeredRuneIds(graph: AppGraph): Set<string> {
   const ids = new Set<string>(SHELL_SURFACES);
 
   for (const item of graph.navigation.items) {
-    ids.add(`nav_${item.id}`);
+    ids.add(navRuneId(item.id));
   }
 
   for (const block of graph.dashboardBlocks) {
-    ids.add(`block_${block.id}`);
+    ids.add(blockRuneId(block.id));
   }
 
   for (const action of graph.actions) {
-    ids.add(`action_${action.id}`);
+    ids.add(actionRuneId(action.id));
   }
 
   return ids;

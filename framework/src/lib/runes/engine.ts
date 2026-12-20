@@ -1,12 +1,16 @@
 import {
   blockMetricKey,
+  blockRuneId,
   createIssue,
   findAction,
   findBlock,
   findEntity,
   findField,
   findNavItem,
+  navRuneId,
   registeredRuneIds,
+  type VerifyCheckName,
+  type VerifyIssue,
   validateAction,
   validateBlock,
   validateEntity,
@@ -17,8 +21,6 @@ import {
   validateRelation,
   validateTheme,
   VERIFY_CHECKS,
-  type VerifyCheckName,
-  type VerifyIssue,
 } from "./integrity";
 import {
   AtomicGraphDiffSchema,
@@ -561,6 +563,16 @@ function checkOp(
   }
 }
 
+function pruneSurface(graph: AppGraph, runeId: string): void {
+  if (!(runeId in graph.surfaces)) {
+    return;
+  }
+
+  const remaining = { ...graph.surfaces };
+  delete remaining[runeId];
+  graph.surfaces = remaining;
+}
+
 function applyOp(graph: AppGraph, op: GraphOp): void {
   switch (op.op) {
     case "add_entity": {
@@ -601,6 +613,7 @@ function applyOp(graph: AppGraph, op: GraphOp): void {
     }
     case "remove_dashboard_block": {
       graph.dashboardBlocks = graph.dashboardBlocks.filter((block) => block.id !== op.blockId);
+      pruneSurface(graph, blockRuneId(op.blockId));
       return;
     }
     case "update_theme": {
@@ -609,6 +622,11 @@ function applyOp(graph: AppGraph, op: GraphOp): void {
     }
     case "update_navigation": {
       graph.navigation = applyNavigationOp(graph.navigation, op);
+
+      for (const itemId of op.removeItemIds ?? []) {
+        pruneSurface(graph, navRuneId(itemId));
+      }
+
       return;
     }
     case "update_surface": {
