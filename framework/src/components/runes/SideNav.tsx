@@ -21,6 +21,7 @@ interface SideNavProps {
 }
 
 const ICON_SIZE = 16;
+const DEFAULT_SIDEBAR_LABEL = "Navigation";
 
 function badgeCount(item: NavItem, records: readonly StoredRecord[]): number | null {
   if (item.badgeEntityId === undefined) {
@@ -66,11 +67,13 @@ export function isActiveItem(item: NavItem, activeView: ActiveView): boolean {
 }
 
 function IconRail({
+  label,
   items,
   activeView,
   onSelect,
   onExpand,
 }: {
+  label: string;
   items: NavItem[];
   activeView: ActiveView;
   onSelect: (view: ActiveView) => void;
@@ -85,8 +88,8 @@ function IconRail({
       <Button
         variant="ghost"
         size="sm"
-        aria-label="Expand navigation"
-        title="Expand navigation"
+        aria-label={`Expand ${label}`}
+        title={`Expand ${label}`}
         className="mb-2 px-2"
         onClick={onExpand}
       >
@@ -124,6 +127,7 @@ export function SideNav({ activeView, onSelect }: SideNavProps) {
   const { graph, records } = useRunes();
   const [expandedByUser, setExpandedByUser] = useState(false);
   const navigation = graph.navigation;
+  const sidebarLabel = graph.surfaces.shell_sidebar?.label ?? DEFAULT_SIDEBAR_LABEL;
 
   if (!navigation.sidebarVisible) {
     return null;
@@ -134,6 +138,7 @@ export function SideNav({ activeView, onSelect }: SideNavProps) {
   if (collapsed) {
     return (
       <IconRail
+        label={sidebarLabel}
         items={navigation.items}
         activeView={activeView}
         onSelect={onSelect}
@@ -151,13 +156,13 @@ export function SideNav({ activeView, onSelect }: SideNavProps) {
       className="flex w-56 shrink-0 flex-col gap-0.5 px-3 py-2"
     >
       <div className="mb-2 flex h-6 items-center justify-between px-2.5">
-        <span className="text-[11px] text-[var(--r-text-muted)]">Navigation</span>
+        <span className="text-[11px] text-[var(--r-text-muted)]">{sidebarLabel}</span>
         {canCollapse ? (
           <Button
             variant="ghost"
             size="sm"
-            aria-label="Collapse navigation"
-            title="Collapse navigation"
+            aria-label={`Collapse ${sidebarLabel}`}
+            title={`Collapse ${sidebarLabel}`}
             className="px-1.5"
             onClick={() => setExpandedByUser(false)}
           >
