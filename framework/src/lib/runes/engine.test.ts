@@ -410,6 +410,50 @@ describe("verify: layout and typed block config", () => {
     expect(errorCodes(result)).toContain("invalid_block_config");
   });
 
+  it("merges a config change into the existing block config", () => {
+    const result = apply(
+      industrialPlantGraph,
+      diffWith({
+        op: "update_dashboard_block",
+        blockId: "temperature_trend",
+        changes: { config: { assetIds: ["Turbine-T13"] } },
+      }),
+      seedRecords,
+    );
+
+    expect(result.ok).toBe(true);
+
+    if (!result.ok) {
+      return;
+    }
+
+    const block = result.graph.dashboardBlocks.find((entry) => entry.id === "temperature_trend");
+
+    expect(block?.config).toEqual({ unit: "°C", threshold: 580, assetIds: ["Turbine-T13"] });
+  });
+
+  it("lets a config change override one existing key", () => {
+    const result = apply(
+      industrialPlantGraph,
+      diffWith({
+        op: "update_dashboard_block",
+        blockId: "temperature_trend",
+        changes: { config: { threshold: 600 } },
+      }),
+      seedRecords,
+    );
+
+    expect(result.ok).toBe(true);
+
+    if (!result.ok) {
+      return;
+    }
+
+    const block = result.graph.dashboardBlocks.find((entry) => entry.id === "temperature_trend");
+
+    expect(block?.config).toEqual({ unit: "°C", threshold: 600 });
+  });
+
   it("rejects a metric the session does not collect", () => {
     const result = verify(
       industrialPlantGraph,

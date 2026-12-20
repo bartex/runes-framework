@@ -355,6 +355,21 @@ function checkAddGuard(
   return { errors: validateGuard(entity, op.guard, `${path}.guard`), warnings: [] };
 }
 
+type BlockChanges = Extract<GraphOp, { op: "update_dashboard_block" }>["changes"];
+
+function mergeBlockChanges(
+  block: DashboardBlockDef,
+  changes: BlockChanges,
+): Record<string, unknown> {
+  const merged: Record<string, unknown> = { ...block, ...changes };
+
+  if (changes.config !== undefined) {
+    merged.config = { ...block.config, ...changes.config };
+  }
+
+  return merged;
+}
+
 function checkUpdateBlock(
   graph: AppGraph,
   op: Extract<GraphOp, { op: "update_dashboard_block" }>,
@@ -368,7 +383,7 @@ function checkUpdateBlock(
     return { errors: [missingIssue("block_missing", message, path)], warnings: [] };
   }
 
-  const merged: unknown = { ...block, ...op.changes };
+  const merged: unknown = mergeBlockChanges(block, op.changes);
   const parsed = DashboardBlockDefSchema.safeParse(merged);
 
   if (!parsed.success) {
@@ -607,7 +622,7 @@ function applyOp(graph: AppGraph, op: GraphOp): void {
         if (block.id !== op.blockId) {
           return block;
         }
-        return { ...block, ...changes } as DashboardBlockDef;
+        return mergeBlockChanges(block, changes) as DashboardBlockDef;
       });
       return;
     }
