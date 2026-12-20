@@ -512,7 +512,6 @@ export function RunesShell() {
             setHoverRune(null);
           }}
           onReset={handleReset}
-          hostingMode={session.runtime.hostingMode}
           draftNotice={draftNotice}
           busy={busy}
         />

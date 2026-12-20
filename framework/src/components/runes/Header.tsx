@@ -3,8 +3,6 @@
 import { ChevronRight, RotateCcw, ScanSearch } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import type { HostingMode } from "@/lib/compile/model-router";
-import { HOSTING_INFO } from "@/lib/ui/runes-bar";
 import { RuneSurface } from "./RuneSurface";
 import { useRunes } from "./runes-context";
 
@@ -13,16 +11,9 @@ interface HeaderProps {
   inspectMode: boolean;
   onToggleInspect: () => void;
   onReset: () => void;
-  hostingMode: HostingMode;
   draftNotice: string | null;
   busy: boolean;
 }
-
-const HOSTING_TONE: Record<HostingMode, string> = {
-  fireworks: "var(--brand-ok)",
-  "self-hosted": "var(--brand-ok)",
-  "offline-preset": "var(--brand-warn)",
-};
 
 const HEADER_BADGE_CLASSES = "h-[22px] px-2 border-[var(--brand-line)] bg-[var(--brand-surface)]";
 
@@ -31,7 +22,6 @@ export function Header({
   inspectMode,
   onToggleInspect,
   onReset,
-  hostingMode,
   draftNotice,
   busy,
 }: HeaderProps) {
@@ -66,15 +56,6 @@ export function Header({
             {draftNotice}
           </Badge>
         )}
-
-        <Badge
-          variant="outline"
-          className={HEADER_BADGE_CLASSES}
-          title={HOSTING_INFO[hostingMode].description}
-        >
-          <span className="dot" style={{ background: HOSTING_TONE[hostingMode] }} />
-          {HOSTING_INFO[hostingMode].label}
-        </Badge>
 
         <Button
           variant={inspectMode ? "default" : "outline"}

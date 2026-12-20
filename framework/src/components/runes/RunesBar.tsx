@@ -364,6 +364,7 @@ export function RunesBar({
     serverShortcutLabel,
   );
   const openLabel = useSyncExternalStore(subscribeNothing, clientOpenLabel, serverOpenLabel);
+  const runShortcutLabel = openLabel.startsWith("⌘") ? "⌘Enter" : "Ctrl+Enter";
   const resultDismissSec = useSyncExternalStore(
     subscribePreferences,
     getResultDismissSnapshot,
@@ -1255,7 +1256,11 @@ export function RunesBar({
                         ))}
                       </ul>
                     )}
-                    <details className="mt-3">
+                    <details
+                      key={`${compileResult.version}-${diffSummaryOf(compileResult.diff) ?? ""}-${compileResult.verification.ok}`}
+                      className="mt-3"
+                      open={!compileResult.verification.ok}
+                    >
                       <summary className="cursor-pointer text-xs font-semibold">
                         {formatOperations(opsCount)} in the atomic diff
                       </summary>
@@ -1641,6 +1646,12 @@ export function RunesBar({
                       return;
                     }
 
+                    event.preventDefault();
+
+                    if (!canRun) {
+                      return;
+                    }
+
                     void runCompile(prompt, presetId);
                   }}
                 />
@@ -1693,6 +1704,7 @@ export function RunesBar({
           <button
             type="button"
             disabled={!canRun}
+            title={`Run · Enter or ${runShortcutLabel}`}
             className="btn h-[30px] shrink-0 gap-1 rounded-[7px] border-transparent bg-[var(--brand-deep)] px-2.5 text-[12.5px] text-white disabled:border-[var(--brand-line)] disabled:bg-[var(--brand-alt)] disabled:text-[var(--brand-muted)]"
             onClick={() => void runCompile(prompt, presetId)}
           >
