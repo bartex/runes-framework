@@ -30,6 +30,9 @@ class FakeImage:
     def uv_pip_install(self, *args: object, **kwargs: object) -> FakeImage:
         return self
 
+    def run_commands(self, *args: object, **kwargs: object) -> FakeImage:
+        return self
+
 
 class FakeVolume:
     def __init__(self, name: str) -> None:
@@ -215,6 +218,8 @@ class SttProviderTests(unittest.TestCase):
         transformers_stub = types.ModuleType("transformers")
         transformers_stub.AutoProcessor = FakeProcessor
 
+        download_mock = Mock(return_value="/cache/snapshot")
+        commit_mock = Mock()
         serve_module._STT_STATE.clear()
         try:
             with (
@@ -229,14 +234,43 @@ class SttProviderTests(unittest.TestCase):
                 patch.object(
                     serve_module, "select_stt_provider", lambda: "CUDAExecutionProvider"
                 ),
+                patch.object(serve_module, "download_stt_snapshot", download_mock),
+                patch.object(serve_module.hf_cache, "commit", commit_mock),
             ):
                 model, processor, provider = serve_module.load_stt_pipeline()
             self.assertEqual(provider, "CPUExecutionProvider")
             self.assertEqual(model.provider, "CPUExecutionProvider")
             self.assertIsInstance(processor, FakeProcessor)
             self.assertEqual(FakeOrtModel.subfolders, ["onnx", "onnx"])
+            download_mock.assert_called_once_with()
+            commit_mock.assert_called_once_with()
         finally:
             serve_module._STT_STATE.clear()
+
+    def test_download_stt_snapshot_uses_exact_allow_patterns(self) -> None:
+        snapshot_mock = Mock(return_value="/cache/stt-snapshot")
+        huggingface_stub = types.SimpleNamespace(snapshot_download=snapshot_mock)
+        commit_mock = Mock()
+        with (
+            patch.dict(sys.modules, {"huggingface_hub": huggingface_stub}),
+            patch.object(serve_module.hf_cache, "commit", commit_mock),
+        ):
+            snapshot_path = serve_module.download_stt_snapshot()
+
+        self.assertEqual(snapshot_path, "/cache/stt-snapshot")
+        snapshot_mock.assert_called_once_with(
+            "onnx-community/whisper-large-v3-turbo",
+            allow_patterns=serve_module.STT_ALLOW_PATTERNS,
+        )
+        patterns = serve_module.STT_ALLOW_PATTERNS
+        self.assertIn("onnx/encoder_model.onnx", patterns)
+        self.assertIn("onnx/encoder_model.onnx_data", patterns)
+        self.assertIn("onnx/decoder_model_merged.onnx", patterns)
+        self.assertIn("*.json", patterns)
+        self.assertIn("*.txt", patterns)
+        for pattern in patterns:
+            self.assertNotIn("*", pattern.replace("*.json", "").replace("*.txt", ""))
+        commit_mock.assert_called_once_with()
 
 
 class TranscribeTests(unittest.TestCase):
@@ -303,6 +337,12 @@ class SttConfigTests(unittest.TestCase):
         self.assertTrue(callable(serve_module.stt))
         self.assertTrue(callable(serve_module.download_stt_weights))
         self.assertTrue(callable(serve_module.create_stt_app))
+        source = SERVE_PATH.read_text(encoding="utf-8")
+        self.assertIn("transformers>=4.46,<5.0", source)
+        self.assertIn(
+            "from optimum.onnxruntime import ORTModelForSpeechSeq2Seq", source
+        )
+        self.assertIn("import onnxruntime", source)
 
 
 if __name__ == "__main__":

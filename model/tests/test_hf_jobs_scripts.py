@@ -1725,6 +1725,9 @@ class ModalServeTests(unittest.TestCase):
             def apt_install(self, *args: object, **kwargs: object) -> FakeImage:
                 return self
 
+            def run_commands(self, *args: object, **kwargs: object) -> FakeImage:
+                return self
+
         class FakeVolume:
             def __init__(self, name: str) -> None:
                 self.name = name

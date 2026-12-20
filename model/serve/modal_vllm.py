@@ -144,6 +144,13 @@ STT_GPU_TYPE = "L4"
 STT_SAMPLE_RATE = 16000
 STT_MAX_AUDIO_BYTES = 10 * 1024 * 1024
 STT_MAX_AUDIO_SECONDS = 60.0
+STT_ALLOW_PATTERNS = [
+    "*.json",
+    "*.txt",
+    "onnx/encoder_model.onnx",
+    "onnx/encoder_model.onnx_data",
+    "onnx/decoder_model_merged.onnx",
+]
 
 STT_IMAGE = (
     modal.Image.from_registry(STT_CUDA_IMAGE, add_python="3.12")
@@ -151,12 +158,17 @@ STT_IMAGE = (
     .uv_pip_install(
         "onnxruntime-gpu",
         "optimum[onnxruntime-gpu]",
-        "transformers",
+        "transformers>=4.46,<5.0",
         "torch",
         "huggingface_hub>=1.33.0",
         "fastapi",
         "python-multipart",
         "numpy",
+    )
+    .run_commands(
+        'python -c "from optimum.onnxruntime import ORTModelForSpeechSeq2Seq; '
+        "from transformers import AutoProcessor; import onnxruntime; "
+        'print(onnxruntime.__version__)"'
     )
     .env(
         {
@@ -168,6 +180,14 @@ STT_IMAGE = (
 )
 
 _STT_STATE: dict[str, object] = {}
+
+
+def download_stt_snapshot() -> str:
+    from huggingface_hub import snapshot_download
+
+    snapshot_path = snapshot_download(STT_MODEL_REPO, allow_patterns=STT_ALLOW_PATTERNS)
+    hf_cache.commit()
+    return snapshot_path
 
 
 def decode_audio_to_pcm(audio_bytes: bytes) -> np.ndarray:
@@ -234,6 +254,7 @@ def load_stt_pipeline() -> tuple[object, object, str]:
     from optimum.onnxruntime import ORTModelForSpeechSeq2Seq
     from transformers import AutoProcessor
 
+    download_stt_snapshot()
     provider = select_stt_provider()
     processor = AutoProcessor.from_pretrained(STT_MODEL_REPO)
     try:
@@ -247,6 +268,7 @@ def load_stt_pipeline() -> tuple[object, object, str]:
         model = ORTModelForSpeechSeq2Seq.from_pretrained(
             STT_MODEL_REPO, subfolder="onnx", provider=provider
         )
+    hf_cache.commit()
 
     _STT_STATE["model"] = model
     _STT_STATE["processor"] = processor
@@ -344,8 +366,4 @@ def stt():
     memory=8192,
 )
 def download_stt_weights() -> str:
-    from huggingface_hub import snapshot_download
-
-    snapshot_path = snapshot_download(STT_MODEL_REPO)
-    hf_cache.commit()
-    return snapshot_path
+    return download_stt_snapshot()
