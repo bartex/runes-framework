@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { IN_MEMORY_DATABASE, openDatabase, type RunesDatabase } from "@/lib/db/connection";
 import { listRecords } from "@/lib/db/record-store";
 import { CRITICAL_TURBINE_ALARM_ID, TURBINE_T1_ID } from "@/lib/presets/industrial-plant";
@@ -90,6 +90,25 @@ describe("session payload", () => {
         }
       }
     }
+  });
+
+  it("reports Voice STT metadata without credentials", () => {
+    vi.stubEnv("RUNES_STT_BASE_URL", "https://user:pass@stt.example.test/path?token=abc");
+    const configured = unwrap(openSession(database, SESSION)).runtime;
+
+    vi.stubEnv("RUNES_STT_BASE_URL", "");
+    const missing = unwrap(openSession(database, SESSION)).runtime;
+
+    vi.unstubAllEnvs();
+
+    expect(configured).toMatchObject({
+      sttConfigured: true,
+      sttModel: "onnx-community/whisper-large-v3-turbo",
+      sttEndpoint: "https://stt.example.test/path",
+    });
+    expect(JSON.stringify(configured)).not.toContain("pass");
+    expect(JSON.stringify(configured)).not.toContain("token=abc");
+    expect(missing).toMatchObject({ sttConfigured: false, sttModel: null, sttEndpoint: null });
   });
 
   it("does not echo the session id inside the body", () => {

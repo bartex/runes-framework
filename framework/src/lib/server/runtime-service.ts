@@ -16,6 +16,7 @@ import {
 } from "@/lib/db/session-store";
 import { industrialPlantPreset } from "@/lib/presets/industrial-plant";
 import { resolveModelRouterConfig, type HostingMode } from "@/lib/compile/model-router";
+import { resolveSttConfig, STT_MODEL } from "@/lib/server/transcribe-service";
 import { redactEndpoint } from "@/lib/ui/runes-bar";
 import {
   apply,
@@ -71,6 +72,9 @@ export interface RuntimeInfo {
   liveInference: boolean;
   hostingMode: HostingMode;
   endpoint: string;
+  sttConfigured: boolean;
+  sttModel: string | null;
+  sttEndpoint: string | null;
   models: {
     slm: string;
     base: string;
@@ -165,11 +169,16 @@ function entityIdsOf(graph: AppGraph): string[] {
 
 function runtimeInfo(): RuntimeInfo {
   const config = resolveModelRouterConfig(process.env);
+  const stt = resolveSttConfig(process.env);
+  const sttConfigured = stt !== null;
 
   return {
     liveInference: config.liveAvailable,
     hostingMode: config.hostingMode,
     endpoint: redactEndpoint(config.baseUrl),
+    sttConfigured,
+    sttModel: sttConfigured ? STT_MODEL : null,
+    sttEndpoint: stt === null ? null : redactEndpoint(stt.baseUrl),
     models: config.models,
   };
 }

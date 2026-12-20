@@ -577,6 +577,8 @@ export function RunesShell() {
           hostingMode={session.runtime.hostingMode}
           modelId={session.runtime.models.slm}
           endpoint={session.runtime.endpoint}
+          sttConfigured={session.runtime.sttConfigured}
+          sttModel={session.runtime.sttModel}
           entityIds={graph.entities.map((entity) => entity.id)}
           history={session.history}
           currentVersion={graph.version}

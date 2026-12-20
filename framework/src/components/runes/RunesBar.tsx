@@ -9,6 +9,7 @@ import {
   Ellipsis,
   History,
   Loader2,
+  Minimize2,
   Mic,
   RotateCcw,
   X,
@@ -39,6 +40,10 @@ import {
   formatVoiceTime,
   historyRows,
   HOSTING_INFO,
+  canAutoMinimize,
+  lastReplyLabel,
+  openShortcutLabel,
+  sttStatusLabel,
   PANEL_INITIAL,
   panelReducer,
   ROLLBACK_HINT,
@@ -50,7 +55,6 @@ import {
   voiceLevels,
   voiceReducer,
   type RollbackImpact,
-  type RunMode,
   type ShuttleStatus,
 } from "@/lib/ui/runes-bar";
 import { AudioCaptureError, startAudioCapture, type AudioCapture } from "@/lib/ui/audio-capture";
@@ -77,6 +81,7 @@ const LEVEL_STEPS = 12;
 const LEVEL_INTERVAL_MS = 120;
 const TICK_MS = 1000;
 const SERVER_SHORTCUT_LABEL = "⌘⇧M";
+const SERVER_OPEN_LABEL = "⌘K";
 const EMPTY_SPEECH_NOTICE = "Voice input could not capture speech. Type the request instead.";
 
 function currentPlatform(): string {
@@ -99,6 +104,14 @@ function serverShortcutLabel(): string {
   return SERVER_SHORTCUT_LABEL;
 }
 
+function clientOpenLabel(): string {
+  return openShortcutLabel(isMacPlatform(currentPlatform()));
+}
+
+function serverOpenLabel(): string {
+  return SERVER_OPEN_LABEL;
+}
+
 export type CompileModeView = "live" | "preset";
 
 export interface CompileRequestView {
@@ -118,6 +131,8 @@ interface RunesBarProps {
   hostingMode: HostingMode;
   modelId: string;
   endpoint: string;
+  sttConfigured: boolean;
+  sttModel: string | null;
   entityIds: readonly string[];
   onActivate: (result: CompileResult) => Promise<boolean>;
   compiling: boolean;
@@ -182,10 +197,6 @@ function diffSummaryOf(diff: unknown): string | null {
   return typeof summary === "string" ? summary : null;
 }
 
-function presetLabel(label: string): string {
-  return label.replace(/^\d+\s*·\s*/, "");
-}
-
 function panelClass(extra = ""): string {
   return [
     "popover mb-2 border-[var(--brand-line)] bg-[var(--brand-surface)] text-[var(--brand-ink)]",
@@ -214,6 +225,17 @@ function Metric({ label, value }: { label: string; value: string }) {
     <div>
       <p className="text-[11px] text-[var(--brand-muted)]">{label}</p>
       <p className="num truncate font-mono text-[13px] font-semibold">{value}</p>
+    </div>
+  );
+}
+
+function ConnectionRow({ label, value }: { label: string; value: string }) {
+  return (
+    <div className="flex min-w-0 items-center justify-between gap-3 py-1">
+      <dt className="shrink-0 text-[11px] text-[var(--brand-muted)]">{label}</dt>
+      <dd className="num min-w-0 truncate text-right font-mono text-[12px]" title={value}>
+        {value}
+      </dd>
     </div>
   );
 }
@@ -256,6 +278,8 @@ export function RunesBar({
   hostingMode,
   modelId,
   endpoint,
+  sttConfigured,
+  sttModel,
   entityIds,
   onActivate,
   compiling,
@@ -276,7 +300,8 @@ export function RunesBar({
   connectionTesting,
 }: RunesBarProps) {
   const [prompt, setPrompt] = useState("");
-  const [runMode, setRunMode] = useState<RunMode>("live");
+  const [minimized, setMinimized] = useState(false);
+  const [previousPinned, setPreviousPinned] = useState(pinnedLabel);
   const [presetId, setPresetId] = useState<string | undefined>(undefined);
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [drawerTab, setDrawerTab] = useState<DrawerTab | null>(null);
@@ -294,6 +319,7 @@ export function RunesBar({
     clientShortcutLabel,
     serverShortcutLabel,
   );
+  const openLabel = useSyncExternalStore(subscribeNothing, clientOpenLabel, serverOpenLabel);
   const [voice, dispatchVoice] = useReducer(voiceReducer, VOICE_INITIAL);
   const [voiceNotice, setVoiceNotice] = useState<string | null>(null);
   const [levels, setLevels] = useState<number[]>(() => voiceLevels(0));
@@ -303,6 +329,16 @@ export function RunesBar({
   const voiceRunRef = useRef(0);
   const startingRef = useRef(false);
   const shortcutRef = useRef<() => void>(() => undefined);
+  const autoMinimizeRef = useRef(false);
+  const focusOnExpandRef = useRef(false);
+
+  if (pinnedLabel !== previousPinned) {
+    setPreviousPinned(pinnedLabel);
+
+    if (pinnedLabel !== null) {
+      setMinimized(false);
+    }
+  }
 
   const sheet = panel.sheet;
   const moreOpen = panel.moreOpen;
@@ -324,7 +360,7 @@ export function RunesBar({
   );
   const voiceBusy = voice.phase === "recording" || voice.phase === "transcribing";
   const offline = hostingMode === "offline-preset";
-  const needsPreset = effectiveCompileMode(runMode, hostingMode) === "preset";
+  const needsPreset = effectiveCompileMode("live", hostingMode) === "preset";
   const missingPreset = needsPreset && presetId === undefined;
   const canRun = prompt.trim().length > 0 && !compiling && !voiceBusy && !missingPreset;
 
@@ -353,7 +389,7 @@ export function RunesBar({
       const activated = await onCompile({
         prompt: trimmed,
         presetId: preset,
-        mode: forcedMode ?? effectiveCompileMode(runMode, hostingMode),
+        mode: forcedMode ?? effectiveCompileMode("live", hostingMode),
         modelSlot: DEFAULT_MODEL_SLOT,
       });
 
@@ -361,7 +397,7 @@ export function RunesBar({
         clearPrompt();
       }
     },
-    [clearPrompt, compiling, hostingMode, onCompile, runMode, voice.phase],
+    [clearPrompt, compiling, hostingMode, onCompile, voice.phase],
   );
 
   const activateResult = useCallback(
@@ -456,8 +492,10 @@ export function RunesBar({
     const onKeyDown = (event: KeyboardEvent) => {
       const withModifier = event.metaKey || event.ctrlKey;
 
-      if (withModifier && event.key.toLowerCase() === CMD_KEY) {
+      if (withModifier && !event.shiftKey && event.key.toLowerCase() === CMD_KEY) {
         event.preventDefault();
+        focusOnExpandRef.current = true;
+        setMinimized(false);
         inputRef.current?.focus();
       }
     };
@@ -500,6 +538,50 @@ export function RunesBar({
   }, [cancelVoice, moreOpen, sheet, showDrawer, voice.phase]);
 
   useEffect(() => {
+    if (minimized || !focusOnExpandRef.current) {
+      return;
+    }
+
+    focusOnExpandRef.current = false;
+    inputRef.current?.focus();
+  }, [minimized]);
+
+  useEffect(() => {
+    autoMinimizeRef.current = canAutoMinimize({
+      compiling,
+      voiceBusy,
+      prompt,
+      drawerOpen: showDrawer,
+      moreOpen,
+      sheetOpen: sheet !== "none",
+    });
+  });
+
+  useEffect(() => {
+    if (minimized) {
+      return;
+    }
+
+    const onPointerDown = (event: PointerEvent) => {
+      const root = rootRef.current;
+
+      if (root === null || root.contains(event.target as Node)) {
+        return;
+      }
+
+      if (startingRef.current || !autoMinimizeRef.current) {
+        return;
+      }
+
+      setMinimized(true);
+    };
+
+    document.addEventListener("pointerdown", onPointerDown);
+
+    return () => document.removeEventListener("pointerdown", onPointerDown);
+  }, [minimized]);
+
+  useEffect(() => {
     if (voice.phase !== "recording") {
       return;
     }
@@ -529,7 +611,7 @@ export function RunesBar({
     dispatchPanel({ type: "dismiss" });
   }
 
-  function openPanel(sheet: "history" | "connection", source: "bar" | "more") {
+  function openPanel(sheet: "history", source: "bar" | "more") {
     setDrawerOpen(false);
     dispatchPanel({ type: "open", sheet, source });
   }
@@ -649,6 +731,7 @@ export function RunesBar({
       setVoiceEnabledPreference(true);
     }
 
+    setMinimized(false);
     void startVoice();
   }
 
@@ -665,6 +748,19 @@ export function RunesBar({
   useEffect(() => {
     shortcutRef.current = handleVoiceShortcut;
   });
+
+  function minimizeBar() {
+    setDrawerOpen(false);
+    dispatchPanel({ type: "dismiss" });
+    setPendingRollback(null);
+    setResetConfirm(false);
+    setMinimized(true);
+  }
+
+  function expandBar() {
+    focusOnExpandRef.current = true;
+    setMinimized(false);
+  }
 
   function chooseIdea(presetPrompt: string, preset: string) {
     setPrompt(presetPrompt);
@@ -729,74 +825,18 @@ export function RunesBar({
       className="pointer-events-none fixed inset-x-0 bottom-4 z-30 flex justify-center px-4"
       data-rune-ignore-inspect=""
     >
-      <div ref={rootRef} className="pointer-events-auto w-full max-w-[880px]">
-        {sheet === "connection" ? (
-          <section aria-label="Connection" className={panelClass("p-4")}>
-            <div className="mb-2 flex items-center justify-between gap-3">
-              <div className="flex items-center gap-2">
-                {backToMore ? (
-                  <button
-                    type="button"
-                    className="btn btn--ghost btn--sm"
-                    onClick={() => {
-                      setPendingRollback(null);
-                      dispatchPanel({ type: "back" });
-                    }}
-                  >
-                    <ArrowLeft size={12} /> More
-                  </button>
-                ) : null}
-                <h3 className="text-sm">Connection</h3>
-              </div>
-              <button
-                type="button"
-                aria-label="Close connection"
-                className="btn btn--quiet btn--sm px-1.5"
-                onClick={closeSheet}
-              >
-                <X size={14} />
-              </button>
-            </div>
-            <p className="mb-3 flex items-center gap-2 text-xs">
-              <span className="dot" style={{ background: CONNECTION_DOT_COLORS[connection] }} />
-              {HOSTING_INFO[hostingMode].label} · {HOSTING_INFO[hostingMode].description}
-            </p>
-            <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
-              <Metric label="Status" value={connectionLabel(connection)} />
-              <Metric label="Model" value={modelId} />
-              <Metric label="Endpoint" value={endpoint} />
-              <Metric
-                label="Last reply"
-                value={lastLatencyMs === null ? "none" : `${lastLatencyMs} ms`}
-              />
-            </div>
-            <div className="mt-3 flex items-center gap-2">
-              <Button
-                variant="outline"
-                size="sm"
-                disabled={connectionTesting}
-                onClick={onTestConnection}
-              >
-                {connectionTesting ? "Testing..." : "Test connection"}
-              </Button>
-              <span className="text-xs text-[var(--brand-muted)]">
-                {hostingMode === "offline-preset"
-                  ? "No model calls. Ideas and presets only."
-                  : "Calls GET /models on the endpoint and checks the configured model."}
-              </span>
-            </div>
-            {connectionTest === null || connectionTestTone === null ? null : (
-              <p
-                role="status"
-                className={`mt-2 flex items-start gap-2 rounded-[var(--r-radius-control)] px-3 py-2 text-xs font-semibold ${connectionTestTone.box} ${connectionTestTone.text}`}
-              >
-                <span className="dot mt-1" style={{ background: connectionTestTone.dot }} />
-                {connectionTest.message}
-              </p>
-            )}
-          </section>
-        ) : null}
-
+      {minimized ? (
+        <button
+          type="button"
+          aria-label={`Open Runes · ${openLabel}`}
+          title={`Open Runes · ${openLabel}`}
+          className="pointer-events-auto inline-flex h-11 w-11 items-center justify-center rounded-full border border-[var(--brand-line)] bg-[var(--brand-surface)] shadow-[0_1px_0_rgba(11,15,13,0.04),0_14px_32px_-16px_rgba(11,15,13,0.45)] transition-transform hover:scale-105 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--brand-deep)]"
+          onClick={expandBar}
+        >
+          <ShuttleMark size={20} status={threadStatus} title="runes" />
+        </button>
+      ) : null}
+      <div ref={rootRef} hidden={minimized} className="pointer-events-auto w-full max-w-[880px]">
         {sheet === "history" ? (
           <section aria-label="Version history" className={panelClass("p-4")}>
             <div className="mb-3 flex items-center justify-between gap-3">
@@ -950,14 +990,11 @@ export function RunesBar({
               >
                 <span className="dot" style={{ background: "var(--brand-bad)" }} />
                 <span className="flex-1">{compileError}</span>
-                {presetId !== undefined && runMode === "live" ? (
+                {presetId !== undefined && !offline ? (
                   <button
                     type="button"
                     className="btn btn--ghost btn--sm"
-                    onClick={() => {
-                      setRunMode("instant");
-                      void runCompile(prompt, presetId, "preset");
-                    }}
+                    onClick={() => void runCompile(prompt, presetId, "preset")}
                   >
                     Run the instant preset instead
                   </button>
@@ -1076,18 +1113,18 @@ export function RunesBar({
                 ) : null}
 
                 {activeTab === "activate" ? (
-                  <div className="flex flex-wrap items-center gap-3">
-                    <button
-                      type="button"
-                      disabled={!compileResult.verification.ok || activation !== null}
-                      className="btn btn--primary"
-                      onClick={() => void activateResult(compileResult)}
-                    >
-                      <Check size={14} />
-                      {activation === null
-                        ? `Activate as v${compileResult.version + 1}`
-                        : `v${activation.version} is live`}
-                    </button>
+                  <div className="flex min-h-[30px] flex-wrap items-center gap-3">
+                    {activation === null ? (
+                      <button
+                        type="button"
+                        disabled={!compileResult.verification.ok}
+                        className="btn btn--primary"
+                        onClick={() => void activateResult(compileResult)}
+                      >
+                        <Check size={14} />
+                        Activate as v{compileResult.version + 1}
+                      </button>
+                    ) : null}
                     <label className="flex items-center gap-2 text-xs">
                       <input
                         type="checkbox"
@@ -1118,63 +1155,46 @@ export function RunesBar({
               </button>
             </div>
 
-            <div className="flex flex-col gap-1">
-              <div className="rounded-[7px] px-1.5 py-1.5">
-                <div className="flex items-center justify-between gap-3">
-                  <div>
-                    <p className="text-[13px] font-semibold">How requests run</p>
-                    <p className="text-xs text-[var(--brand-muted)]">
-                      Live model asks the connected model. Instant preset replays a saved change
-                      with no model call.
-                    </p>
-                  </div>
-                  <div
-                    role="group"
-                    aria-label="How requests run"
-                    className="flex shrink-0 rounded-full border border-[var(--brand-line)] p-0.5"
-                  >
-                    {(["live", "instant"] as const).map((mode) => (
-                      <button
-                        key={mode}
-                        type="button"
-                        aria-pressed={offline ? mode === "instant" : runMode === mode}
-                        disabled={offline && mode === "live"}
-                        title={offline && mode === "live" ? "No model is connected" : undefined}
-                        className={[
-                          "h-6 rounded-full px-2.5 text-[11px] font-semibold disabled:cursor-not-allowed disabled:text-[var(--brand-muted)]",
-                          (offline ? mode === "instant" : runMode === mode)
-                            ? "bg-[var(--brand-deep)] text-white"
-                            : "text-[var(--brand-ink)]",
-                        ].join(" ")}
-                        onClick={() => setRunMode(mode)}
-                      >
-                        {mode === "live" ? "Live model" : "Instant preset"}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-
-                {runMode === "instant" || hostingMode === "offline-preset" ? (
-                  <div className="mt-2 flex flex-wrap gap-1.5">
-                    {ideas.map((preset) => (
-                      <button
-                        key={preset.id}
-                        type="button"
-                        disabled={compiling}
-                        title={preset.prompt}
-                        className="btn btn--ghost btn--sm rounded-full"
-                        onClick={() => {
-                          chooseIdea(preset.prompt, preset.id);
-                          dispatchPanel({ type: "close-more" });
-                        }}
-                      >
-                        {presetLabel(preset.label)}
-                      </button>
-                    ))}
-                  </div>
-                ) : null}
+            <section
+              aria-label="Connection"
+              className="mb-2 rounded-[8px] border border-[var(--brand-line)] bg-[var(--brand-surface)] p-2.5"
+            >
+              <div className="flex items-center justify-between gap-3">
+                <p className="flex min-w-0 items-center gap-2 text-[13px] font-semibold">
+                  <span className="dot" style={{ background: CONNECTION_DOT_COLORS[connection] }} />
+                  <span className="truncate" title={HOSTING_INFO[hostingMode].description}>
+                    {HOSTING_INFO[hostingMode].label}
+                  </span>
+                </p>
+                <Button
+                  variant="outline"
+                  size="sm"
+                  disabled={connectionTesting}
+                  onClick={onTestConnection}
+                >
+                  {connectionTesting ? "Testing..." : "Test connection"}
+                </Button>
               </div>
+              <dl className="mt-2 divide-y divide-[var(--brand-line)] rounded-md border border-[var(--brand-line)] bg-[var(--brand-alt)] px-2.5 py-0.5">
+                <ConnectionRow label="Model" value={modelId} />
+                <ConnectionRow label="Endpoint" value={endpoint} />
+                <ConnectionRow label="Voice STT" value={sttStatusLabel(sttConfigured, sttModel)} />
+                <ConnectionRow label="Last reply" value={lastReplyLabel(lastLatencyMs)} />
+              </dl>
+              {connectionTest === null || connectionTestTone === null ? null : (
+                <p
+                  role="status"
+                  className={`mt-2 flex items-start gap-2 rounded-md px-2.5 py-1.5 text-xs font-semibold ${connectionTestTone.box} ${connectionTestTone.text}`}
+                >
+                  <span className="dot mt-1" style={{ background: connectionTestTone.dot }} />
+                  {connectionTest.message}
+                </p>
+              )}
+            </section>
 
+            <div className="mb-1 h-px bg-[var(--brand-line)]" role="separator" />
+
+            <div className="flex flex-col gap-1">
               <div className="flex items-center justify-between gap-3 rounded-[7px] px-1.5 py-1.5">
                 <div>
                   <p className="text-[13px] font-semibold">Auto-activate</p>
@@ -1185,29 +1205,16 @@ export function RunesBar({
                 <Toggle checked={autoApply} onChange={onToggleAutoApply} label="Auto-activate" />
               </div>
 
-              <button
-                type="button"
-                className="flex items-center justify-between gap-3 rounded-[7px] px-1.5 py-1.5 text-left hover:bg-[var(--brand-hover)]"
-                onClick={() => openPanel("connection", "more")}
-              >
-                <span>
-                  <span className="block text-[13px] font-semibold">Connection</span>
-                  <span className="block text-xs text-[var(--brand-muted)]">
-                    Mode, endpoint and latency.
-                  </span>
-                </span>
-                <span className="flex items-center gap-1.5 text-xs font-semibold">
-                  <span className="dot" style={{ background: CONNECTION_DOT_COLORS[connection] }} />
-                  {HOSTING_INFO[hostingMode].label}
-                  <ChevronDown size={12} />
-                </span>
-              </button>
-
               <div className="flex items-center justify-between gap-3 rounded-[7px] px-1.5 py-1.5">
                 <div>
-                  <p className="text-[13px] font-semibold">Voice input (English)</p>
+                  <p className="text-[13px] font-semibold">
+                    Voice input{" "}
+                    <span className="font-normal text-[var(--brand-muted)]">
+                      (English · {shortcutLabel})
+                    </span>
+                  </p>
                   <p className="text-xs text-[var(--brand-muted)]">
-                    Whisper STT · {shortcutLabel} to toggle &amp; speak
+                    Whisper STT. The shortcut turns it on and starts speaking.
                   </p>
                 </div>
                 <Toggle
@@ -1499,6 +1506,17 @@ export function RunesBar({
               className="absolute top-[3px] right-[3px] h-[7px] w-[7px] rounded-full border-[1.5px] border-[var(--brand-surface)]"
               style={{ background: CONNECTION_DOT_COLORS[connection] }}
             />
+          </button>
+
+          <button
+            type="button"
+            aria-label="Minimize Runes bar"
+            title="Minimize Runes bar"
+            disabled={voiceBusy}
+            className="inline-flex h-[30px] w-7 shrink-0 items-center justify-center rounded-[7px] text-[var(--brand-muted)] hover:bg-[var(--brand-hover)] hover:text-[var(--brand-ink)] disabled:cursor-not-allowed disabled:opacity-40"
+            onClick={minimizeBar}
+          >
+            <Minimize2 size={14} />
           </button>
         </div>
 

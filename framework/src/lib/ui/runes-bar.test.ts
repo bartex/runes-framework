@@ -12,7 +12,11 @@ import {
   HOSTING_INFO,
   PANEL_INITIAL,
   panelReducer,
+  canAutoMinimize,
+  lastReplyLabel,
+  openShortcutLabel,
   redactEndpoint,
+  sttStatusLabel,
   ROLLBACK_HINT,
   rollbackImpact,
   rollbackWarning,
@@ -107,7 +111,7 @@ describe("how requests run and the connection", () => {
   it("names the three hosting modes the panel shows", () => {
     expect(HOSTING_INFO.fireworks.label).toBe("Fireworks SMI");
     expect(HOSTING_INFO["self-hosted"].label).toBe("Self-hosted SLM");
-    expect(HOSTING_INFO["offline-preset"].label).toBe("Offline demo mode");
+    expect(HOSTING_INFO["offline-preset"].label).toBe("Offline");
   });
 });
 
@@ -260,5 +264,47 @@ describe("endpoint redaction", () => {
     );
     expect(redactEndpoint("http://localhost:8000")).toBe("http://localhost:8000");
     expect(redactEndpoint("not a url")).toBe("not a url");
+  });
+});
+
+describe("connection card labels", () => {
+  it("shows the Whisper model in English or Not configured", () => {
+    expect(sttStatusLabel(true, "onnx-community/whisper-large-v3-turbo")).toBe(
+      "whisper-large-v3-turbo (EN)",
+    );
+    expect(sttStatusLabel(false, null)).toBe("Not configured");
+    expect(sttStatusLabel(true, null)).toBe("Not configured");
+  });
+
+  it("formats the last reply and the open shortcut", () => {
+    expect(lastReplyLabel(1837)).toBe("1837 ms");
+    expect(lastReplyLabel(null)).toBe("-");
+    expect(openShortcutLabel(true)).toBe("⌘K");
+    expect(openShortcutLabel(false)).toBe("Ctrl+K");
+  });
+});
+
+describe("auto-minimize", () => {
+  const idle = {
+    compiling: false,
+    voiceBusy: false,
+    prompt: "",
+    drawerOpen: false,
+    moreOpen: false,
+    sheetOpen: false,
+  };
+
+  it("minimizes only when the bar is idle and empty", () => {
+    expect(canAutoMinimize(idle)).toBe(true);
+    expect(canAutoMinimize({ ...idle, prompt: "   " })).toBe(true);
+  });
+
+  it("never minimizes while busy, typed into or showing a panel", () => {
+    expect(canAutoMinimize({ ...idle, compiling: true })).toBe(false);
+    expect(canAutoMinimize({ ...idle, voiceBusy: true })).toBe(false);
+    expect(canAutoMinimize({ ...idle, prompt: "Add a chart" })).toBe(false);
+    expect(canAutoMinimize({ ...idle, drawerOpen: true })).toBe(false);
+    expect(canAutoMinimize({ ...idle, moreOpen: true })).toBe(false);
+    expect(canAutoMinimize({ ...idle, sheetOpen: true })).toBe(false);
   });
 });

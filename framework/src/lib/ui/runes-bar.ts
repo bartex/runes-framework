@@ -37,7 +37,7 @@ export const HOSTING_INFO: Record<HostingMode, HostingInfo> = {
     description: "Model on your own network. No data leaves the plant.",
   },
   "offline-preset": {
-    label: "Offline demo mode",
+    label: "Offline",
     description: "No model calls. Instant presets only.",
   },
 };
@@ -217,6 +217,56 @@ export function rollbackWarning(impact: RollbackImpact): string {
   }
 
   return `Rolling back to v${impact.version} discards newer versions and removes ${removed}.`;
+}
+
+export const STT_NOT_CONFIGURED_LABEL = "Not configured";
+export const NO_REPLY_LABEL = "-";
+
+export function sttStatusLabel(configured: boolean, model: string | null): string {
+  if (!configured || model === null) {
+    return STT_NOT_CONFIGURED_LABEL;
+  }
+
+  const shortName = model.split("/").at(-1) ?? model;
+
+  return `${shortName} (EN)`;
+}
+
+export function lastReplyLabel(latencyMs: number | null): string {
+  if (latencyMs === null) {
+    return NO_REPLY_LABEL;
+  }
+
+  return `${latencyMs} ms`;
+}
+
+export function openShortcutLabel(isMac: boolean): string {
+  if (isMac) {
+    return "⌘K";
+  }
+
+  return "Ctrl+K";
+}
+
+export interface AutoMinimizeState {
+  compiling: boolean;
+  voiceBusy: boolean;
+  prompt: string;
+  drawerOpen: boolean;
+  moreOpen: boolean;
+  sheetOpen: boolean;
+}
+
+export function canAutoMinimize(state: AutoMinimizeState): boolean {
+  if (state.compiling || state.voiceBusy) {
+    return false;
+  }
+
+  if (state.drawerOpen || state.moreOpen || state.sheetOpen) {
+    return false;
+  }
+
+  return state.prompt.trim().length === 0;
 }
 
 export function formatHistoryTime(iso: string): string {
