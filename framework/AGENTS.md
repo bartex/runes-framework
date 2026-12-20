@@ -49,6 +49,9 @@ Upgrade reminders emitted by this project's installed Next.js CLI during `next d
   choice, capture failure messages and `requestTranscription` (POST `/api/transcribe`).
 - `src/lib/ui/audio-capture.ts`: `startAudioCapture()` wraps getUserMedia + MediaRecorder +
   AnalyserNode levels; browser only.
+- `src/lib/ui/voice.ts` also holds `silenceStep` (speech onset, 1.5 s silence auto-stop).
+- `src/lib/ui/ideas.ts`: `buildDynamicIdeas` builds up to 4 prompts from the live graph,
+  records and telemetry (offline: instant presets).
 - `src/lib/server/transcribe-service.ts`: `transcribeAudio` forwards audio to the English-only
   Whisper endpoint at `RUNES_STT_BASE_URL`.
 - `src/components/ui/card.tsx`: `cardClass` is the shared card surface for block surfaces.
