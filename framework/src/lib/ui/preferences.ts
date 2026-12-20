@@ -159,3 +159,85 @@ export function setResultDismissPreference(value: ResultDismissSec): void {
   writeResultDismissSec(browserStorage(), value);
   notifyListeners();
 }
+
+export const RECENT_PROMPTS_STORAGE_KEY = "runes:recent-prompts";
+export const MAX_RECENT_PROMPTS = 10;
+
+const EMPTY_PROMPTS: readonly string[] = [];
+let recentPromptsCache: { raw: string | null; value: readonly string[] } = {
+  raw: null,
+  value: EMPTY_PROMPTS,
+};
+
+function parsePrompts(raw: string | null): readonly string[] {
+  if (raw === null) {
+    return EMPTY_PROMPTS;
+  }
+
+  try {
+    const parsed: unknown = JSON.parse(raw);
+
+    if (!Array.isArray(parsed)) {
+      return EMPTY_PROMPTS;
+    }
+
+    return parsed.filter((entry): entry is string => typeof entry === "string");
+  } catch {
+    return EMPTY_PROMPTS;
+  }
+}
+
+export function readRecentPrompts(storage: StorageLike | null): readonly string[] {
+  if (storage === null) {
+    return EMPTY_PROMPTS;
+  }
+
+  let raw: string | null = null;
+
+  try {
+    raw = storage.getItem(RECENT_PROMPTS_STORAGE_KEY);
+  } catch {
+    return EMPTY_PROMPTS;
+  }
+
+  if (raw === recentPromptsCache.raw) {
+    return recentPromptsCache.value;
+  }
+
+  const value = parsePrompts(raw);
+  recentPromptsCache = { raw, value };
+
+  return value;
+}
+
+export function rememberPrompt(storage: StorageLike | null, prompt: string): void {
+  const trimmed = prompt.trim();
+
+  if (storage === null || trimmed.length === 0) {
+    return;
+  }
+
+  const existing = readRecentPrompts(storage).filter(
+    (entry) => entry.toLowerCase() !== trimmed.toLowerCase(),
+  );
+  const next = [trimmed, ...existing].slice(0, MAX_RECENT_PROMPTS);
+
+  try {
+    storage.setItem(RECENT_PROMPTS_STORAGE_KEY, JSON.stringify(next));
+  } catch {
+    return;
+  }
+}
+
+export function getRecentPromptsSnapshot(): readonly string[] {
+  return readRecentPrompts(browserStorage());
+}
+
+export function serverRecentPromptsSnapshot(): readonly string[] {
+  return EMPTY_PROMPTS;
+}
+
+export function rememberPromptPreference(prompt: string): void {
+  rememberPrompt(browserStorage(), prompt);
+  notifyListeners();
+}

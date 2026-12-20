@@ -149,3 +149,52 @@ describe("withIndefiniteArticle", () => {
     expect(ideas[0].prompt).toMatch(/^Add an oil pressure trend chart/);
   });
 });
+
+describe("page-aware ideas", () => {
+  function ideasForView(
+    activeView: { type: "dashboard" | "entity"; entityId?: string },
+    recentPrompts: string[] = [],
+  ) {
+    return buildDynamicIdeas({
+      graph: industrialPlantGraph,
+      records: seed.records,
+      telemetry: seed.telemetry,
+      offline: false,
+      activeView,
+      recentPrompts,
+    });
+  }
+
+  it("suggests ideas for the asset entity on the Assets page", () => {
+    const ideas = ideasForView({ type: "entity", entityId: "asset" });
+    const ids = ideas.map((idea) => idea.id);
+
+    expect(ideas).toHaveLength(MAX_IDEAS);
+    expect(ids[0]).toBe("field_asset_notes");
+    expect(ideas[0].prompt).toContain("asset records");
+    expect(ids.some((id) => id.startsWith("guard_") || id.startsWith("create_"))).toBe(true);
+    expect(ids).toContain("kpi_asset");
+  });
+
+  it("keeps the dashboard ideas on the Overview", () => {
+    const ideas = ideasForView({ type: "dashboard" });
+
+    expect(ideas.some((idea) => idea.id.startsWith("field_"))).toBe(false);
+    expect(ideas.some((idea) => idea.id === "work_orders")).toBe(true);
+  });
+
+  it("falls back to dashboard ideas for an unknown entity page", () => {
+    const ideas = ideasForView({ type: "entity", entityId: "ghost" });
+
+    expect(ideas.some((idea) => idea.id === "work_orders")).toBe(true);
+  });
+
+  it("skips prompts the user just ran", () => {
+    const first = ideasForView({ type: "dashboard" });
+    const ran = first[0].prompt;
+    const next = ideasForView({ type: "dashboard" }, [`  ${ran.toUpperCase()}  `]);
+
+    expect(next.some((idea) => idea.prompt === ran)).toBe(false);
+    expect(next.length).toBeGreaterThanOrEqual(3);
+  });
+});

@@ -332,6 +332,11 @@ export function RunesShell() {
     );
   }
 
+  const clearPin = () => {
+    setPinnedRuneId(null);
+    setPinnedRecord(null);
+  };
+
   const handleCompile = async (request: CompileRequestView): Promise<boolean> => {
     setCompiling(true);
     setCompileResult(null);
@@ -383,6 +388,7 @@ export function RunesShell() {
     }
 
     setActivation({ version, previousVersion: result.version });
+    clearPin();
     return true;
   };
 
@@ -394,6 +400,7 @@ export function RunesShell() {
     }
 
     setActivation({ version, previousVersion: result.version });
+    clearPin();
     return true;
   };
 
@@ -550,6 +557,8 @@ export function RunesShell() {
           autoApply={autoApply}
           onToggleAutoApply={toggleAutoApply}
           pinnedLabel={pinnedRecord === null ? pinnedRuneId : `evolve · ${pinnedRecord.label}`}
+          onClearPin={clearPin}
+          activeView={activeView}
           hostingMode={session.runtime.hostingMode}
           modelId={session.runtime.models.slm}
           endpoint={session.runtime.endpoint}

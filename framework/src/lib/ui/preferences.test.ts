@@ -2,6 +2,9 @@ import { describe, expect, it, vi } from "vitest";
 import {
   AUTO_ACTIVATE_STORAGE_KEY,
   DEFAULT_RESULT_DISMISS_SEC,
+  MAX_RECENT_PROMPTS,
+  readRecentPrompts,
+  rememberPrompt,
   readAutoActivate,
   readResultDismissSec,
   readVoiceEnabled,
@@ -141,5 +144,30 @@ describe("result auto-hide preference", () => {
     expect(readResultDismissSec(memoryStorage({ [RESULT_DISMISS_STORAGE_KEY]: "abc" }))).toBe(3);
     expect(readResultDismissSec(broken)).toBe(3);
     expect(() => writeResultDismissSec(broken, 5)).not.toThrow();
+  });
+});
+
+describe("recent prompts", () => {
+  it("keeps the newest ten unique prompts, newest first", () => {
+    const storage = memoryStorage();
+
+    for (let index = 0; index < 12; index += 1) {
+      rememberPrompt(storage, `prompt ${index}`);
+    }
+
+    rememberPrompt(storage, "PROMPT 11");
+    const prompts = readRecentPrompts(storage);
+
+    expect(prompts).toHaveLength(MAX_RECENT_PROMPTS);
+    expect(prompts[0]).toBe("PROMPT 11");
+    expect(prompts.filter((prompt) => prompt.toLowerCase() === "prompt 11")).toHaveLength(1);
+  });
+
+  it("returns the same array while storage is unchanged and survives bad JSON", () => {
+    const storage = memoryStorage({ "runes:recent-prompts": JSON.stringify(["a"]) });
+
+    expect(readRecentPrompts(storage)).toBe(readRecentPrompts(storage));
+    expect(readRecentPrompts(memoryStorage({ "runes:recent-prompts": "{oops" }))).toEqual([]);
+    expect(readRecentPrompts(null)).toEqual([]);
   });
 });

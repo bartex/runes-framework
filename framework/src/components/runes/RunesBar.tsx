@@ -33,7 +33,7 @@ import type { HostingMode } from "@/lib/compile/model-router";
 import type { VersionSummary } from "@/lib/db/session-store";
 import type { TelemetryPoint } from "@/lib/runes/datasource";
 import type { AppGraph } from "@/lib/runes/schema";
-import { buildDynamicIdeas } from "@/lib/ui/ideas";
+import { buildDynamicIdeas, type IdeasView } from "@/lib/ui/ideas";
 import type { ConnectionTestResult, ConnectionTestStatus } from "@/lib/server/connection-service";
 import type { CheckStatus } from "@/lib/runes/engine";
 import type { StoredRecord } from "@/lib/runes/schema";
@@ -66,10 +66,13 @@ import {
 } from "@/lib/ui/runes-bar";
 import { AudioCaptureError, startAudioCapture, type AudioCapture } from "@/lib/ui/audio-capture";
 import {
+  getRecentPromptsSnapshot,
   getResultDismissSnapshot,
+  rememberPromptPreference,
   getVoiceEnabledSnapshot,
   RESULT_DISMISS_OPTIONS,
   serverPreferenceSnapshot,
+  serverRecentPromptsSnapshot,
   serverResultDismissSnapshot,
   setResultDismissPreference,
   setVoiceEnabledPreference,
@@ -167,6 +170,8 @@ interface RunesBarProps {
   connectionTesting: boolean;
   inspectMode: boolean;
   onToggleInspect: () => void;
+  onClearPin: () => void;
+  activeView: IdeasView;
 }
 
 type DrawerTab = "inspect" | "verify" | "activate";
@@ -347,6 +352,8 @@ export function RunesBar({
   connectionTesting,
   inspectMode,
   onToggleInspect,
+  onClearPin,
+  activeView,
 }: RunesBarProps) {
   const [prompt, setPrompt] = useState("");
   const [minimized, setMinimized] = useState(false);
@@ -376,6 +383,12 @@ export function RunesBar({
     serverResultDismissSnapshot,
   );
   const [drawerHovered, setDrawerHovered] = useState(false);
+  const [submittedPrompt, setSubmittedPrompt] = useState<string | null>(null);
+  const recentPrompts = useSyncExternalStore(
+    subscribePreferences,
+    getRecentPromptsSnapshot,
+    serverRecentPromptsSnapshot,
+  );
   const [ideasOpen, setIdeasOpen] = useState(false);
   const [barHovered, setBarHovered] = useState(false);
   const silenceRef = useRef(SILENCE_INITIAL);
@@ -418,8 +431,17 @@ export function RunesBar({
   const activeTab: DrawerTab = drawerTab ?? defaultTab(compileResult);
   const offline = hostingMode === "offline-preset";
   const ideas = useMemo(
-    () => buildDynamicIdeas({ graph, records, telemetry, history, offline: offline }),
-    [graph, records, telemetry, history, offline],
+    () =>
+      buildDynamicIdeas({
+        graph,
+        records,
+        telemetry,
+        history,
+        offline,
+        activeView,
+        recentPrompts,
+      }),
+    [graph, records, telemetry, history, offline, activeView, recentPrompts],
   );
   const voiceBusy = voice.phase === "recording" || voice.phase === "transcribing";
   const needsPreset = effectiveCompileMode("live", hostingMode) === "preset";
@@ -448,6 +470,8 @@ export function RunesBar({
       setDrawerOpen(true);
       dispatchPanel({ type: "dismiss" });
       setVoiceNotice(null);
+      setSubmittedPrompt(trimmed);
+      rememberPromptPreference(trimmed);
 
       const activated = await onCompile({
         prompt: trimmed,
@@ -1118,6 +1142,14 @@ export function RunesBar({
             <div className="mb-3 flex items-start justify-between gap-3">
               <div className="min-w-0">
                 <h3 className="truncate text-sm">{resultTitle}</h3>
+                {submittedPrompt === null ? null : (
+                  <p
+                    className="mt-0.5 truncate text-xs text-[var(--brand-muted)]"
+                    title={submittedPrompt}
+                  >
+                    You asked: “{submittedPrompt}”
+                  </p>
+                )}
                 <p className="num mt-0.5 font-mono text-[11px] text-[var(--brand-muted)]">
                   {compileResult === null
                     ? ""
@@ -1612,9 +1644,16 @@ export function RunesBar({
             {!voiceBusy ? (
               <>
                 {pinnedLabel === null ? null : (
-                  <span className="hidden max-w-40 shrink-0 items-center gap-1 truncate rounded-full border border-[var(--brand-line)] bg-[var(--brand-alt)] px-1.5 font-mono text-[10px] text-[var(--brand-muted)] sm:inline-flex">
-                    {pinnedLabel}
-                  </span>
+                  <button
+                    type="button"
+                    aria-label={`Unpin ${pinnedLabel}`}
+                    title="Unpin this element"
+                    className="hidden max-w-48 shrink-0 items-center gap-1 rounded-full border border-[var(--brand-line)] bg-[var(--brand-alt)] py-0.5 pr-1 pl-1.5 font-mono text-[10px] text-[var(--brand-muted)] hover:border-[var(--brand-deep)] hover:text-[var(--brand-ink)] sm:inline-flex"
+                    onClick={onClearPin}
+                  >
+                    <span className="truncate">{pinnedLabel}</span>
+                    <X size={10} aria-hidden="true" className="shrink-0" />
+                  </button>
                 )}
                 {voice.phase === "review" ? (
                   <span className="shrink-0 rounded-full bg-[var(--brand-accent-soft)] px-1.5 font-mono text-[10px] font-semibold text-[var(--brand-deep)]">

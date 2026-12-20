@@ -17,13 +17,26 @@ export interface Idea {
   presetId?: string;
 }
 
+export interface IdeasView {
+  type: "dashboard" | "entity";
+  entityId?: string;
+}
+
 export interface DynamicIdeasInput {
   graph: AppGraph;
   records: readonly StoredRecord[];
   telemetry: readonly TelemetryPoint[];
   history?: readonly VersionSummary[];
   offline: boolean;
+  activeView?: IdeasView;
+  recentPrompts?: readonly string[];
 }
+
+const FIELD_SUGGESTIONS = [
+  { id: "notes", phrase: "a notes text field" },
+  { id: "owner", phrase: "an owner text field" },
+  { id: "due_date", phrase: "a due date field" },
+];
 
 const VOWEL_START = /^[aeiou]/i;
 
@@ -223,12 +236,95 @@ function offlineIdeas(graph: AppGraph): Idea[] {
     .map((preset) => ({ id: preset.id, prompt: preset.prompt, presetId: preset.id }));
 }
 
-export function buildDynamicIdeas(input: DynamicIdeasInput): Idea[] {
-  if (input.offline) {
-    return offlineIdeas(input.graph);
+function fieldIdea(entity: EntityDef): Idea | null {
+  const suggestion = FIELD_SUGGESTIONS.find(
+    (candidate) => !entity.fields.some((field) => field.id === candidate.id),
+  );
+
+  if (suggestion === undefined) {
+    return null;
   }
 
-  const candidates = [
+  return {
+    id: `field_${entity.id}_${suggestion.id}`,
+    prompt: `Add ${suggestion.phrase} to ${entity.label.toLowerCase()} records and show it in the ${entity.label.toLowerCase()} table`,
+  };
+}
+
+function guardIdea(graph: AppGraph, entity: EntityDef): Idea | null {
+  const label = entity.label.toLowerCase();
+  const actions = graph.actions.filter((action) => action.entityId === entity.id);
+  const textFields = entity.fields.filter((field) => field.type === "string");
+
+  for (const action of actions) {
+    const guarded = new Set(action.guards.map((guard) => guard.field));
+    const field = textFields.find((candidate) => !guarded.has(candidate.id));
+
+    if (field !== undefined) {
+      return {
+        id: `guard_${action.id}_${field.id}`,
+        prompt: `Require ${field.label.toLowerCase()} before ${action.label.toLowerCase()} can run on ${label} records`,
+      };
+    }
+  }
+
+  if (actions.length > 0 || textFields.length === 0) {
+    return null;
+  }
+
+  return {
+    id: `create_${entity.id}`,
+    prompt: `Add a create form for ${label} records that requires ${textFields[0].label.toLowerCase()}`,
+  };
+}
+
+function entityKpiIdea(graph: AppGraph, entity: EntityDef): Idea | null {
+  const hasKpi = graph.dashboardBlocks.some(
+    (block) => block.type === "kpi" && block.entityId === entity.id,
+  );
+
+  if (hasKpi) {
+    return null;
+  }
+
+  return {
+    id: `kpi_${entity.id}`,
+    prompt: `Pin a KPI counting ${entity.label.toLowerCase()} records to the Overview`,
+  };
+}
+
+function navRenameIdea(graph: AppGraph, entity: EntityDef): Idea | null {
+  const item = graph.navigation.items.find(
+    (candidate) => candidate.targetType === "entity" && candidate.entityId === entity.id,
+  );
+
+  if (item === undefined) {
+    return null;
+  }
+
+  return {
+    id: `nav_${item.id}`,
+    prompt: `Rename the ${item.label} sidebar item to ${entity.label} register and show a record count badge`,
+  };
+}
+
+function entityPageCandidates(graph: AppGraph, entityId: string): (Idea | null)[] | null {
+  const entity = graph.entities.find((candidate) => candidate.id === entityId);
+
+  if (entity === undefined) {
+    return null;
+  }
+
+  return [
+    fieldIdea(entity),
+    guardIdea(graph, entity),
+    entityKpiIdea(graph, entity),
+    navRenameIdea(graph, entity),
+  ];
+}
+
+function dashboardCandidates(input: DynamicIdeasInput): (Idea | null)[] {
+  return [
     unplottedMetricIdea(input.graph, input.telemetry),
     emptyOverviewIdea(input.graph, input.records),
     workflowIdea(input.graph),
@@ -236,11 +332,21 @@ export function buildDynamicIdeas(input: DynamicIdeasInput): Idea[] {
     navigationIdea(input.graph),
     densityIdea(input.graph),
   ];
+}
 
+function normalizePrompt(prompt: string): string {
+  return prompt.trim().toLowerCase();
+}
+
+function pickIdeas(candidates: readonly (Idea | null)[], recent: Set<string>): Idea[] {
   const ideas: Idea[] = [];
 
   for (const candidate of candidates) {
     if (candidate === null) {
+      continue;
+    }
+
+    if (recent.has(normalizePrompt(candidate.prompt))) {
       continue;
     }
 
@@ -256,4 +362,25 @@ export function buildDynamicIdeas(input: DynamicIdeasInput): Idea[] {
   }
 
   return ideas;
+}
+
+export function buildDynamicIdeas(input: DynamicIdeasInput): Idea[] {
+  const recent = new Set((input.recentPrompts ?? []).map(normalizePrompt));
+
+  if (input.offline) {
+    return pickIdeas(offlineIdeas(input.graph), recent);
+  }
+
+  const view = input.activeView;
+  let candidates = dashboardCandidates(input);
+
+  if (view?.type === "entity" && view.entityId !== undefined) {
+    const entityCandidates = entityPageCandidates(input.graph, view.entityId);
+
+    if (entityCandidates !== null) {
+      candidates = [...entityCandidates, ...candidates];
+    }
+  }
+
+  return pickIdeas(candidates, recent);
 }
