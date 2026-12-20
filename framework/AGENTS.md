@@ -43,7 +43,13 @@ Upgrade reminders emitted by this project's installed Next.js CLI during `next d
 - `src/lib/ui/drafts.ts`: draft reducer and helpers for form state preservation.
 - `src/lib/ui/dom-inspector.ts`: `inspectDomTree(root)` scans `[data-rune-id]` nodes and
   `formatDomSummary(nodes)` renders the compact `LIVE DOM TREE` prompt section.
-- `src/lib/ui/preferences.ts`: localStorage-backed `autoApply` preference (`runes:auto-activate`)
-  with a `useSyncExternalStore` subscription for the shell.
+- `src/lib/ui/preferences.ts`: localStorage booleans with a `useSyncExternalStore` subscription:
+  auto-activate (`runes:auto-activate`) and voice input (`runes:voice-enabled`, default off).
+- `src/lib/ui/voice.ts`: voice shortcut (`isVoiceShortcut`, `voiceShortcutLabel`), recorder MIME
+  choice, capture failure messages and `requestTranscription` (POST `/api/transcribe`).
+- `src/lib/ui/audio-capture.ts`: `startAudioCapture()` wraps getUserMedia + MediaRecorder +
+  AnalyserNode levels; browser only.
+- `src/lib/server/transcribe-service.ts`: `transcribeAudio` forwards audio to the English-only
+  Whisper endpoint at `RUNES_STT_BASE_URL`.
 - `src/components/ui/card.tsx`: `cardClass` is the shared card surface for block surfaces.
 - `src/components/runes/blocks/BlockHeader.tsx`: title, caption and aside of every block.
