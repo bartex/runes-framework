@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import ast
 import importlib.machinery
+import importlib.util
 import json
 import math
 import os
@@ -1697,6 +1698,126 @@ ALLOWED_THIRD_PARTY_IMPORTS = {
     "peft",
     "transformers",
 }
+
+
+class ModalServeTests(unittest.TestCase):
+    def test_modal_vllm_constants_and_serve_command(self) -> None:
+        serve_path = MODEL_ROOT / "serve" / "modal_vllm.py"
+        source = serve_path.read_text(encoding="utf-8")
+        ast.parse(source, filename=str(serve_path))
+
+        class FakeImage:
+            def entrypoint(self, *args: object, **kwargs: object) -> FakeImage:
+                return self
+
+            def pip_install(self, *args: object, **kwargs: object) -> FakeImage:
+                return self
+
+            def env(self, *args: object, **kwargs: object) -> FakeImage:
+                return self
+
+        class FakeVolume:
+            def __init__(self, name: str) -> None:
+                self.name = name
+
+            @classmethod
+            def from_name(cls, name: str, **kwargs: object) -> FakeVolume:
+                return cls(name)
+
+            def commit(self) -> None:
+                return None
+
+        class FakeSecret:
+            def __init__(self, name: str) -> None:
+                self.name = name
+
+            @classmethod
+            def from_name(cls, name: str) -> FakeSecret:
+                return cls(name)
+
+        def passthrough_decorator(*args: object, **kwargs: object) -> object:
+            def decorate(func: object) -> object:
+                return func
+
+            return decorate
+
+        class FakeApp:
+            def __init__(self, name: str) -> None:
+                self.name = name
+
+            def function(self, *args: object, **kwargs: object) -> object:
+                return passthrough_decorator()
+
+        modal_stub = install_stub(
+            "modal",
+            {
+                "App": FakeApp,
+                "Image": types.SimpleNamespace(
+                    from_registry=lambda *args, **kwargs: FakeImage()
+                ),
+                "Volume": FakeVolume,
+                "Secret": FakeSecret,
+                "concurrent": passthrough_decorator,
+                "web_server": passthrough_decorator,
+            },
+        )
+
+        spec = importlib.util.spec_from_file_location("modal_vllm_test", serve_path)
+        self.assertIsNotNone(spec)
+        self.assertIsNotNone(spec.loader)
+        module = importlib.util.module_from_spec(spec)
+        with patch.dict(sys.modules, {"modal": modal_stub}):
+            spec.loader.exec_module(module)
+
+        self.assertEqual(module.APP_NAME, "runes-1-vllm")
+        self.assertEqual(module.MODEL_REPO, "bartdarebel/runes-1-30b")
+        self.assertEqual(module.SERVED_MODEL_NAME, "runes-1-30b")
+        self.assertEqual(module.VLLM_IMAGE, "vllm/vllm-openai:v0.35.0")
+        self.assertEqual(module.GPU_TYPE, "H200")
+        self.assertEqual(module.MIN_CONTAINERS, 0)
+        self.assertEqual(module.MAX_CONTAINERS, 2)
+        self.assertEqual(module.SCALEDOWN_WINDOW, 600)
+        self.assertEqual(module.MAX_INPUTS, 16)
+        self.assertEqual(module.PORT, 8000)
+        self.assertEqual(module.STARTUP_TIMEOUT, 900)
+        self.assertEqual(module.MAX_MODEL_LEN, 8192)
+        self.assertEqual(module.GPU_MEMORY_UTILIZATION, 0.90)
+        self.assertEqual(module.HF_CACHE_VOLUME, "runes-hf-cache")
+        self.assertEqual(module.HF_CACHE_MOUNT, "/root/.cache/huggingface")
+        self.assertEqual(module.VLLM_CACHE_VOLUME, "runes-vllm-cache")
+        self.assertEqual(module.VLLM_CACHE_MOUNT, "/root/.cache/vllm")
+        self.assertEqual(module.HF_SECRET_NAME, "runes-hf-secret")
+        self.assertTrue(callable(module.serve))
+        self.assertTrue(callable(module.download_weights))
+
+        command = module.build_serve_command()
+        self.assertEqual(command[:3], ["vllm", "serve", "bartdarebel/runes-1-30b"])
+        expected_flags = [
+            "--served-model-name",
+            "runes-1-30b",
+            "--host",
+            "0.0.0.0",
+            "--port",
+            "8000",
+            "--quantization",
+            "fp8",
+            "--max-model-len",
+            "8192",
+            "--gpu-memory-utilization",
+            "0.9",
+        ]
+        for index in range(0, len(expected_flags), 2):
+            flag = expected_flags[index]
+            value = expected_flags[index + 1]
+            self.assertIn(flag, command)
+            position = command.index(flag)
+            self.assertEqual(command[position + 1], value)
+        for boolean_flag in (
+            "--language-model-only",
+            "--enable-prefix-caching",
+            "--enable-chunked-prefill",
+        ):
+            self.assertIn(boolean_flag, command)
 
 
 class HfJobIsolationTests(unittest.TestCase):
