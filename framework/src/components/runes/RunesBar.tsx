@@ -57,6 +57,8 @@ import {
   rollbackImpact,
   rollbackWarning,
   shuttleStatus,
+  shouldFocusPromptForVoice,
+  isSubmitShortcut,
   versionLabel,
   VOICE_INITIAL,
   voiceLevels,
@@ -648,6 +650,43 @@ export function RunesBar({
   }, [autoHideActive, resultDismissSec, activation]);
 
   useEffect(() => {
+    if (!shouldFocusPromptForVoice(voice.phase, minimized)) {
+      return;
+    }
+
+    const input = inputRef.current;
+
+    if (input === null) {
+      return;
+    }
+
+    input.focus();
+    const end = input.value.length;
+    input.setSelectionRange(end, end);
+  }, [voice.phase, minimized]);
+
+  useEffect(() => {
+    if (minimized || !canRun) {
+      return;
+    }
+
+    const onKeyDown = (event: KeyboardEvent) => {
+      const target = event.target instanceof HTMLElement ? event.target : null;
+
+      if (!isSubmitShortcut(event, target)) {
+        return;
+      }
+
+      event.preventDefault();
+      void runCompile(prompt, presetId);
+    };
+
+    window.addEventListener("keydown", onKeyDown);
+
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [canRun, minimized, presetId, prompt, runCompile]);
+
+  useEffect(() => {
     if (minimized || !focusOnExpandRef.current) {
       return;
     }
@@ -867,7 +906,6 @@ export function RunesBar({
       return existing.length > 0 ? `${existing} ${text}` : text;
     });
     setPresetId(undefined);
-    inputRef.current?.focus();
   }
 
   function handleVoiceShortcut() {

@@ -137,6 +137,52 @@ export function voiceReducer(state: VoiceState, event: VoiceEvent): VoiceState {
   }
 }
 
+export function shouldFocusPromptForVoice(phase: VoicePhase, minimized: boolean): boolean {
+  return phase === "review" && !minimized;
+}
+
+export interface SubmitKeyEventLike {
+  key: string;
+  metaKey: boolean;
+  ctrlKey: boolean;
+  shiftKey: boolean;
+  altKey: boolean;
+  isComposing?: boolean;
+}
+
+export interface KeyTargetLike {
+  tagName?: string;
+  isContentEditable?: boolean;
+}
+
+const FORM_FIELD_TAGS = new Set(["INPUT", "TEXTAREA", "SELECT"]);
+
+export function isSubmitShortcut(event: SubmitKeyEventLike, target: KeyTargetLike | null): boolean {
+  if (event.key !== "Enter" || event.isComposing === true) {
+    return false;
+  }
+
+  if (event.shiftKey || event.altKey) {
+    return false;
+  }
+
+  if (!event.metaKey && !event.ctrlKey) {
+    return false;
+  }
+
+  if (target === null) {
+    return true;
+  }
+
+  if (target.isContentEditable === true) {
+    return false;
+  }
+
+  const tagName = target.tagName?.toUpperCase() ?? "";
+
+  return !FORM_FIELD_TAGS.has(tagName);
+}
+
 export function formatVoiceTime(seconds: number): string {
   const minutes = Math.floor(seconds / 60);
   const rest = seconds % 60;

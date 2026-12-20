@@ -14,6 +14,8 @@ import {
   PANEL_INITIAL,
   panelReducer,
   canAutoMinimize,
+  isSubmitShortcut,
+  shouldFocusPromptForVoice,
   lastReplyLabel,
   openShortcutLabel,
   redactEndpoint,
@@ -315,5 +317,59 @@ describe("drawer subtitle", () => {
     expect(formatOperations(1)).toBe("1 operation");
     expect(formatOperations(0)).toBe("0 operations");
     expect(formatOperations(6)).toBe("6 operations");
+  });
+});
+
+describe("voice review focus", () => {
+  it("focuses the prompt once transcription lands in review", () => {
+    let state = voiceReducer(VOICE_INITIAL, { type: "start" });
+    state = voiceReducer(state, { type: "stop" });
+
+    expect(shouldFocusPromptForVoice(state.phase, false)).toBe(false);
+
+    state = voiceReducer(state, { type: "transcribed", text: "add a temperature chart" });
+
+    expect(state.phase).toBe("review");
+    expect(shouldFocusPromptForVoice(state.phase, false)).toBe(true);
+  });
+
+  it("does not focus while recording, idle, or minimized", () => {
+    expect(shouldFocusPromptForVoice("recording", false)).toBe(false);
+    expect(shouldFocusPromptForVoice("idle", false)).toBe(false);
+    expect(shouldFocusPromptForVoice("review", true)).toBe(false);
+  });
+});
+
+describe("isSubmitShortcut", () => {
+  const plainEnter = {
+    key: "Enter",
+    metaKey: false,
+    ctrlKey: false,
+    shiftKey: false,
+    altKey: false,
+  };
+
+  it("accepts Cmd+Enter and Ctrl+Enter outside form fields", () => {
+    expect(isSubmitShortcut({ ...plainEnter, metaKey: true }, { tagName: "BODY" })).toBe(true);
+    expect(isSubmitShortcut({ ...plainEnter, ctrlKey: true }, null)).toBe(true);
+  });
+
+  it("ignores plain Enter and extra modifiers", () => {
+    expect(isSubmitShortcut(plainEnter, null)).toBe(false);
+    expect(isSubmitShortcut({ ...plainEnter, metaKey: true, shiftKey: true }, null)).toBe(false);
+    expect(isSubmitShortcut({ ...plainEnter, ctrlKey: true, altKey: true }, null)).toBe(false);
+  });
+
+  it("leaves form fields and editors to their own handlers", () => {
+    const withMeta = { ...plainEnter, metaKey: true };
+
+    expect(isSubmitShortcut(withMeta, { tagName: "INPUT" })).toBe(false);
+    expect(isSubmitShortcut(withMeta, { tagName: "textarea" })).toBe(false);
+    expect(isSubmitShortcut(withMeta, { tagName: "SELECT" })).toBe(false);
+    expect(isSubmitShortcut(withMeta, { tagName: "DIV", isContentEditable: true })).toBe(false);
+  });
+
+  it("ignores Enter while an IME composition is open", () => {
+    expect(isSubmitShortcut({ ...plainEnter, metaKey: true, isComposing: true }, null)).toBe(false);
   });
 });
