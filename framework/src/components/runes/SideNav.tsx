@@ -21,7 +21,7 @@ interface SideNavProps {
 }
 
 const ICON_SIZE = 16;
-const DEFAULT_SIDEBAR_LABEL = "Navigation";
+const DEFAULT_SIDEBAR_LABEL = "Dashboard";
 
 function badgeCount(item: NavItem, records: readonly StoredRecord[]): number | null {
   if (item.badgeEntityId === undefined) {
