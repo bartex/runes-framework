@@ -269,8 +269,8 @@ describe("endpoint redaction", () => {
 
 describe("connection card labels", () => {
   it("shows the Whisper model in English or Not configured", () => {
-    expect(sttStatusLabel(true, "onnx-community/whisper-large-v3-turbo")).toBe(
-      "whisper-large-v3-turbo (EN)",
+    expect(sttStatusLabel(true, "Systran/faster-whisper-small.en")).toBe(
+      "faster-whisper-small.en (EN)",
     );
     expect(sttStatusLabel(false, null)).toBe("Not configured");
     expect(sttStatusLabel(true, null)).toBe("Not configured");

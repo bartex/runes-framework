@@ -1,4 +1,4 @@
-export const STT_MODEL = "onnx-community/whisper-large-v3-turbo";
+export const STT_MODEL = "Systran/faster-whisper-small.en";
 export const STT_LANGUAGE = "en";
 export const MAX_AUDIO_BYTES = 10 * 1024 * 1024;
 

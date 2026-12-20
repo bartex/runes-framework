@@ -103,7 +103,7 @@ describe("session payload", () => {
 
     expect(configured).toMatchObject({
       sttConfigured: true,
-      sttModel: "onnx-community/whisper-large-v3-turbo",
+      sttModel: "Systran/faster-whisper-small.en",
       sttEndpoint: "https://stt.example.test/path",
     });
     expect(JSON.stringify(configured)).not.toContain("pass");

@@ -91,7 +91,7 @@ describe("transcribeAudio", () => {
     expect(outcome.body).toMatchObject({
       text: "Add a pressure chart",
       language: "en",
-      model: "onnx-community/whisper-large-v3-turbo",
+      model: "Systran/faster-whisper-small.en",
     });
     expect(calls[0].url).toBe("https://stt.example.test/v1/audio/transcriptions");
     expect(calls[0].init?.method).toBe("POST");
