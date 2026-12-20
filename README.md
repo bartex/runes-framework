@@ -103,18 +103,6 @@ cd model && uv run pytest  # 71/71 tests, includes TypeScript and Python prompt 
   on it with the same dataset and `runes-bench` is the obvious next experiment. More in
   [Limits](framework/docs/limits.mdx).
 
-## Buildathon & AI Assistance Disclosure
-
-Runes was built clean-room for the Fireworks AI | HackerSquad Ultra-fast Buildathon, December 14
-to 20, 2026.
-
-- Coding and QA were assisted by Claude Code and Codex, routed through Fireworks Nexus Auto, and
-  orchestrated with Antigravity.
-- Model training ran on Hugging Face Jobs. Live FP8 inference and voice transcription
-  (`Systran/faster-whisper-small.en`) run on Modal.
-- The human owner set the direction, made every product and model decision, tested the app, and
-  approved each commit.
-
 ## License
 
 Apache 2.0. The base model `meta-models/Muse-Glimmer-30B` is Apache 2.0, and third-party
