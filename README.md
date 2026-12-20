@@ -15,7 +15,7 @@
 </p>
 
 <p align="center">
-  <img src="framework/docs/diagrams/how-it-works.svg" alt="How Runes works: one sentence to a verified live change" />
+  <img src="framework/docs/diagrams/how-it-works.svg" width="740" alt="How Runes works: one sentence to a verified live change" />
 </p>
 
 Describe a change in one sentence. Runes keeps the whole app in a versioned JSON graph, the

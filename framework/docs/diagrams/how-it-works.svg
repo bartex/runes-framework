@@ -1,4 +1,4 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="-8 -8 1022 416" width="1022" height="416" role="img" aria-label="One sentence in the bar goes to Runes-1, which returns one JSON diff. verify() runs 11 deterministic checks in-process. On pass the app and SQLite update to vN+1 and open forms are kept. On fail, a named failure returns once to the model for a repair retry. Rollback restores vN and drops newer versions.">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="-8 -8 1022 416" width="760" height="309" role="img" aria-label="One sentence in the bar goes to Runes-1, which returns one JSON diff. verify() runs 11 deterministic checks in-process. On pass the app and SQLite update to vN+1 and open forms are kept. On fail, a named failure returns once to the model for a repair retry. Rollback restores vN and drops newer versions.">
 <style>
   text { font-family: "IBM Plex Sans", "Geist", -apple-system, "Segoe UI", sans-serif; }
   .m { font-family: "IBM Plex Mono", "SF Mono", ui-monospace, Menlo, monospace; }

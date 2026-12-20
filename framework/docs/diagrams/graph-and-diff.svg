@@ -1,4 +1,4 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="-8 -8 1022 384" width="1022" height="384" role="img" aria-label="The current Application Graph version N holds entities, guards, blocks and theme. One small Atomic Graph Diff adds an entity, a guard and a block. After verify passes, the same runtime reads graph version N plus 1: no generated JSX, no new routes, no code edits.">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="-8 -8 1022 384" width="760" height="286" role="img" aria-label="The current Application Graph version N holds entities, guards, blocks and theme. One small Atomic Graph Diff adds an entity, a guard and a block. After verify passes, the same runtime reads graph version N plus 1: no generated JSX, no new routes, no code edits.">
 <style>
   text { font-family: "IBM Plex Sans", "Geist", -apple-system, "Segoe UI", sans-serif; }
   .m { font-family: "IBM Plex Mono", "SF Mono", ui-monospace, Menlo, monospace; }

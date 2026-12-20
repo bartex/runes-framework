@@ -1,4 +1,4 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="-8 -8 1022 408" width="1022" height="408" role="img" aria-label="Three data sources (SQLite, in-memory MemoryDataSource, and external POST /api/ingest) all feed one RunesDataSource interface with five synchronous methods. The interface powers the live charts, KPIs and tables, and inspect() puts the latest metrics_live values into the model prompt.">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="-8 -8 1022 408" width="760" height="303" role="img" aria-label="Three data sources (SQLite, in-memory MemoryDataSource, and external POST /api/ingest) all feed one RunesDataSource interface with five synchronous methods. The interface powers the live charts, KPIs and tables, and inspect() puts the latest metrics_live values into the model prompt.">
 <style>
   text { font-family: "IBM Plex Sans", "Geist", -apple-system, "Segoe UI", sans-serif; }
   .m { font-family: "IBM Plex Mono", "SF Mono", ui-monospace, Menlo, monospace; }
