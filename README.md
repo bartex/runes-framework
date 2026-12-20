@@ -25,7 +25,7 @@ live as the next version. Open forms keep their drafts, and one click rolls back
 ## Getting Started
 
 ```bash
-git clone https://github.com/bartdarebel/runes-framework.git
+git clone https://github.com/bartex/runes-framework.git
 cd runes-framework/framework
 npm install
 npm run dev   # http://localhost:3000
