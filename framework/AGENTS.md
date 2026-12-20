@@ -39,6 +39,8 @@ Upgrade reminders emitted by this project's installed Next.js CLI during `next d
 - `src/lib/ui/theme.ts`: `themeToCssVars`, `canvasRowHeight`, `prefersDarkScheme`, `humanize`,
   `SEVERITY_TONE`, `STATUS_TONE`, `seriesColor`.
 - `src/lib/ui/records.ts`: `recordLabel`, `labelForRecordId` for showing a record by name.
+- `src/lib/ui/record-view.ts`: `matchesAssetFilter` (timeseries `assetIds` match on id or name,
+  case and punctuation ignored), `normalizeAssetKey`, `sortRecords` (entity table `sortBy`).
 - `src/lib/ui/icons.ts`: `navIcon` maps a graph icon name to a lucide icon.
 - `src/lib/ui/drafts.ts`: draft reducer and helpers for form state preservation.
 - `src/lib/ui/dom-inspector.ts`: `inspectDomTree(root)` scans `[data-rune-id]` nodes and

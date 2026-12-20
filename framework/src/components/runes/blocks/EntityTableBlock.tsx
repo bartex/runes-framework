@@ -23,6 +23,7 @@ import type {
   StoredRecord,
 } from "@/lib/runes/schema";
 import { draftPayload, recordActionDraftKey } from "@/lib/ui/drafts";
+import { sortRecords } from "@/lib/ui/record-view";
 import { recordLabel } from "@/lib/ui/records";
 import { humanize, STATUS_TONE } from "@/lib/ui/theme";
 import { useRunes } from "../runes-context";
@@ -35,7 +36,7 @@ interface EntityTableBlockProps {
   block: EntityTableBlockDef;
 }
 
-const MAX_COLUMNS = 6;
+const MAX_COLUMNS = 12;
 
 interface ModalState {
   action: ActionDef;
@@ -45,9 +46,16 @@ interface ModalState {
 const LABEL_FIELD_IDS = ["name", "title", "label"];
 
 function formatDateTime(value: string): string {
-  return new Date(value).toLocaleString("en-GB", {
+  const date = new Date(value);
+
+  if (Number.isNaN(date.getTime())) {
+    return value;
+  }
+
+  return date.toLocaleString("en-GB", {
     day: "2-digit",
     month: "short",
+    year: "numeric",
     hour: "2-digit",
     minute: "2-digit",
   });
@@ -59,10 +67,14 @@ export function EntityTableBlock({ block }: EntityTableBlockProps) {
 
   const entity = graph.entities.find((candidate) => candidate.id === block.entityId);
 
-  const rows = useMemo(
-    () => records.filter((record) => record.entityId === block.entityId),
-    [records, block.entityId],
-  );
+  const sortBy = block.config.sortBy;
+  const sortDirection = block.config.sortDirection;
+
+  const rows = useMemo(() => {
+    const entityRecords = records.filter((record) => record.entityId === block.entityId);
+
+    return sortRecords(entityRecords, sortBy, sortDirection);
+  }, [records, block.entityId, sortBy, sortDirection]);
 
   if (entity === undefined) {
     return <p className="text-xs">This view shows an entity that is not in the graph.</p>;
@@ -94,11 +106,13 @@ export function EntityTableBlock({ block }: EntityTableBlockProps) {
           No {entity.label.toLowerCase()} records yet
         </div>
       ) : (
-        <Table wrapperClassName="min-h-0 flex-1">
+        <Table wrapperClassName="min-h-0 flex-1" className="w-max min-w-full">
           <TableHeader>
             <TableRow className="hover:bg-transparent">
               {columnFields.map((field) => (
-                <TableHead key={field.id}>{field.label}</TableHead>
+                <TableHead key={field.id} className="whitespace-nowrap">
+                  {field.label}
+                </TableHead>
               ))}
               {entityActions.length === 0 ? null : (
                 <TableHead className="text-right">Actions</TableHead>
@@ -109,7 +123,7 @@ export function EntityTableBlock({ block }: EntityTableBlockProps) {
             {rows.map((record) => (
               <TableRow key={record.id}>
                 {columnFields.map((field) => (
-                  <TableCell key={field.id} className="max-w-0 truncate">
+                  <TableCell key={field.id} className="max-w-64 truncate whitespace-nowrap">
                     <Cell
                       field={field}
                       value={record.data[field.id]}

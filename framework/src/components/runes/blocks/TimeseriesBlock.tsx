@@ -2,6 +2,7 @@
 
 import { useMemo, useState } from "react";
 import type { DashboardBlockDef } from "@/lib/runes/schema";
+import { matchesAssetFilter } from "@/lib/ui/record-view";
 import { labelForRecordId } from "@/lib/ui/records";
 import { seriesColor } from "@/lib/ui/theme";
 import { useRunes } from "../runes-context";
@@ -127,6 +128,7 @@ export function TimeseriesBlock({ block }: TimeseriesBlockProps) {
   const [hover, setHover] = useState<HoverState | null>(null);
   const threshold = block.config.threshold;
   const unit = block.config.unit ?? "";
+  const assetFilter = block.config.assetIds;
 
   const series = useMemo<Series[]>(() => {
     const byAsset = new Map<string, SeriesPoint[]>();
@@ -146,9 +148,12 @@ export function TimeseriesBlock({ block }: TimeseriesBlockProps) {
       label: labelForRecordId(records, assetId),
       points: [...points].sort((first, second) => first.ts.localeCompare(second.ts)),
     }));
+    const shown = entries.filter((entry) =>
+      matchesAssetFilter(entry.assetId, entry.label, assetFilter),
+    );
 
-    return entries.sort((first, second) => latestValue(second) - latestValue(first));
-  }, [telemetry, records, block.metricKey]);
+    return shown.sort((first, second) => latestValue(second) - latestValue(first));
+  }, [telemetry, records, block.metricKey, assetFilter]);
 
   const range = useMemo<AxisScale>(() => {
     const values = series.flatMap((entry) => entry.points.map((point) => point.value));

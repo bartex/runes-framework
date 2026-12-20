@@ -216,6 +216,7 @@ export const TimeseriesBlockSchema = z.strictObject({
       unit: z.string().min(1).optional(),
       threshold: z.number().optional(),
       color: HexColorSchema.optional(),
+      assetIds: z.array(z.string().min(1)).min(1).optional(),
     })
     .default({}),
 });
@@ -249,6 +250,9 @@ export const AlarmTableBlockSchema = z.strictObject({
     .default({}),
 });
 
+export const SORT_DIRECTIONS = ["asc", "desc"] as const;
+export type SortDirection = (typeof SORT_DIRECTIONS)[number];
+
 export const EntityTableBlockSchema = z.strictObject({
   ...blockBase,
   type: z.literal("entity_table"),
@@ -257,6 +261,7 @@ export const EntityTableBlockSchema = z.strictObject({
     .strictObject({
       columns: z.array(IdSchema).min(1).optional(),
       sortBy: IdSchema.optional(),
+      sortDirection: z.enum(SORT_DIRECTIONS).optional(),
     })
     .default({}),
 });
