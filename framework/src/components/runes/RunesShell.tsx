@@ -110,7 +110,6 @@ export function RunesShell() {
     getAutoActivateSnapshot,
     () => false,
   );
-  const [busy, setBusy] = useState(false);
   const [banner, setBanner] = useState<string | null>(null);
   const [draftNotice, setDraftNotice] = useState<string | null>(null);
   const [activation, setActivation] = useState<ActivationInfo | null>(null);
@@ -216,8 +215,6 @@ export function RunesShell() {
 
   const applyDiff = useCallback(
     async (diff: unknown, expectedVersion: number): Promise<number | null> => {
-      setBusy(true);
-
       try {
         const call = await callApi("/api/graph/apply", { diff, expectedVersion });
 
@@ -233,8 +230,6 @@ export function RunesShell() {
       } catch {
         setBanner(NETWORK_ERROR);
         return null;
-      } finally {
-        setBusy(false);
       }
     },
     [flashDraftNotice, reload],
@@ -403,8 +398,6 @@ export function RunesShell() {
   };
 
   const handleRollback = async (version: number) => {
-    setBusy(true);
-
     try {
       const call = await callApi("/api/graph/rollback", {
         targetVersion: version,
@@ -420,14 +413,10 @@ export function RunesShell() {
       await reload();
     } catch {
       setBanner(NETWORK_ERROR);
-    } finally {
-      setBusy(false);
     }
   };
 
   const handleReset = async () => {
-    setBusy(true);
-
     let call: ApiCall;
 
     try {
@@ -435,8 +424,6 @@ export function RunesShell() {
     } catch {
       setBanner(NETWORK_ERROR);
       return;
-    } finally {
-      setBusy(false);
     }
 
     if (!call.ok) {
@@ -504,17 +491,7 @@ export function RunesShell() {
         className="runes-root flex h-full flex-col"
         style={themeToCssVars(graph.theme)}
       >
-        <Header
-          viewLabel={viewLabel}
-          inspectMode={inspectMode}
-          onToggleInspect={() => {
-            setInspectMode((current) => !current);
-            setHoverRune(null);
-          }}
-          onReset={handleReset}
-          draftNotice={draftNotice}
-          busy={busy}
-        />
+        <Header viewLabel={viewLabel} draftNotice={draftNotice} />
 
         {banner === null ? null : (
           <div
@@ -588,6 +565,11 @@ export function RunesShell() {
           activation={activation}
           lastLatencyMs={compileResult?.metrics?.latencyMs ?? null}
           onTestConnection={() => void handleTestConnection()}
+          inspectMode={inspectMode}
+          onToggleInspect={() => {
+            setInspectMode((current) => !current);
+            setHoverRune(null);
+          }}
           connectionTest={connectionTest}
           connectionTesting={connectionTesting}
         />

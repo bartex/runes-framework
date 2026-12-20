@@ -1,30 +1,18 @@
 "use client";
 
-import { ChevronRight, RotateCcw, ScanSearch } from "lucide-react";
+import { ChevronRight } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
-import { Button } from "@/components/ui/button";
 import { RuneSurface } from "./RuneSurface";
 import { useRunes } from "./runes-context";
 
 interface HeaderProps {
   viewLabel: string;
-  inspectMode: boolean;
-  onToggleInspect: () => void;
-  onReset: () => void;
   draftNotice: string | null;
-  busy: boolean;
 }
 
 const HEADER_BADGE_CLASSES = "h-[22px] px-2 border-[var(--r-border)] bg-[var(--r-surface)]";
 
-export function Header({
-  viewLabel,
-  inspectMode,
-  onToggleInspect,
-  onReset,
-  draftNotice,
-  busy,
-}: HeaderProps) {
+export function Header({ viewLabel, draftNotice }: HeaderProps) {
   const { graph } = useRunes();
   const brandInitial = graph.navigation.brandTitle.charAt(0).toUpperCase();
 
@@ -56,20 +44,6 @@ export function Header({
             {draftNotice}
           </Badge>
         )}
-
-        <Button
-          variant={inspectMode ? "default" : "outline"}
-          aria-pressed={inspectMode}
-          onClick={onToggleInspect}
-        >
-          <ScanSearch size={14} />
-          Inspect
-        </Button>
-
-        <Button variant="outline" disabled={busy} onClick={onReset}>
-          <RotateCcw size={14} />
-          Reset demo
-        </Button>
       </div>
     </RuneSurface>
   );

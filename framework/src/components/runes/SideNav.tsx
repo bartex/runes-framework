@@ -200,13 +200,6 @@ export function SideNav({ activeView, onSelect }: SideNavProps) {
           );
         })}
       </nav>
-
-      <div className="mt-auto px-2.5 pb-1 text-[11px] leading-relaxed text-[var(--r-text-muted)]">
-        <p className="num">
-          {graph.dashboardBlocks.length} blocks, {graph.actions.length} actions
-        </p>
-        <p className="num">Graph version {graph.version}</p>
-      </div>
     </RuneSurface>
   );
 }

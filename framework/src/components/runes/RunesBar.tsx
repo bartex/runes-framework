@@ -8,6 +8,7 @@ import {
   CornerDownLeft,
   Ellipsis,
   History,
+  Crosshair,
   Lightbulb,
   Loader2,
   Minimize2,
@@ -164,6 +165,8 @@ interface RunesBarProps {
   onTestConnection: () => void;
   connectionTest: ConnectionTestResult | null;
   connectionTesting: boolean;
+  inspectMode: boolean;
+  onToggleInspect: () => void;
 }
 
 type DrawerTab = "inspect" | "verify" | "activate";
@@ -342,6 +345,8 @@ export function RunesBar({
   onTestConnection,
   connectionTest,
   connectionTesting,
+  inspectMode,
+  onToggleInspect,
 }: RunesBarProps) {
   const [prompt, setPrompt] = useState("");
   const [minimized, setMinimized] = useState(false);
@@ -385,6 +390,7 @@ export function RunesBar({
   const startingRef = useRef(false);
   const shortcutRef = useRef<() => void>(() => undefined);
   const autoMinimizeRef = useRef(false);
+  const inspectingRef = useRef(inspectMode);
   const focusOnExpandRef = useRef(false);
 
   if (pinnedLabel !== previousPinned) {
@@ -632,6 +638,7 @@ export function RunesBar({
   }, [minimized]);
 
   useEffect(() => {
+    inspectingRef.current = inspectMode;
     autoMinimizeRef.current = canAutoMinimize({
       compiling,
       voiceBusy,
@@ -644,6 +651,7 @@ export function RunesBar({
 
   const idleForCollapse =
     !minimized &&
+    !inspectMode &&
     !focused &&
     !barHovered &&
     voiceNotice === null &&
@@ -684,7 +692,7 @@ export function RunesBar({
         return;
       }
 
-      if (startingRef.current || !autoMinimizeRef.current) {
+      if (startingRef.current || inspectingRef.current || !autoMinimizeRef.current) {
         return;
       }
 
@@ -1661,6 +1669,21 @@ export function RunesBar({
                     {statusText}
                   </span>
                 ) : null}
+                <button
+                  type="button"
+                  aria-label="Inspect element"
+                  aria-pressed={inspectMode}
+                  title="Inspect element (Esc to cancel)"
+                  className={cn(
+                    "inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-[6px]",
+                    inspectMode
+                      ? "bg-[var(--brand-ok-soft)] text-[var(--brand-ok)]"
+                      : "text-[var(--brand-muted)] hover:bg-[var(--brand-hover)] hover:text-[var(--brand-ink)]",
+                  )}
+                  onClick={onToggleInspect}
+                >
+                  <Crosshair size={14} />
+                </button>
                 <button
                   type="button"
                   aria-label="Ideas"
