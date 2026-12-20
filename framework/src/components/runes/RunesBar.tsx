@@ -68,12 +68,12 @@ export interface ActivationInfo {
 }
 
 interface RunesBarProps {
-  onCompile: (request: CompileRequestView) => void;
+  onCompile: (request: CompileRequestView) => Promise<boolean>;
   hostingMode: HostingMode;
   modelId: string;
   endpoint: string;
   entityIds: readonly string[];
-  onActivate: (result: CompileResult) => void;
+  onActivate: (result: CompileResult) => Promise<boolean>;
   compiling: boolean;
   compileResult: CompileResult | null;
   compileError: string | null;
@@ -270,8 +270,13 @@ export function RunesBar({
   const missingPreset = needsPreset && presetId === undefined;
   const canRun = prompt.trim().length > 0 && !compiling && !voiceBusy && !missingPreset;
 
+  const clearPrompt = useCallback(() => {
+    setPrompt("");
+    setPresetId(undefined);
+  }, []);
+
   const runCompile = useCallback(
-    (text: string, preset: string | undefined, forcedMode?: CompileModeView) => {
+    async (text: string, preset: string | undefined, forcedMode?: CompileModeView) => {
       const trimmed = text.trim();
 
       if (trimmed.length === 0 || compiling) {
@@ -286,14 +291,30 @@ export function RunesBar({
       setDrawerOpen(true);
       dispatchPanel({ type: "dismiss" });
       setVoiceNotice(null);
-      onCompile({
+
+      const activated = await onCompile({
         prompt: trimmed,
         presetId: preset,
         mode: forcedMode ?? effectiveCompileMode(runMode, hostingMode),
         modelSlot: DEFAULT_MODEL_SLOT,
       });
+
+      if (activated) {
+        clearPrompt();
+      }
     },
-    [compiling, hostingMode, onCompile, runMode, voice.phase],
+    [clearPrompt, compiling, hostingMode, onCompile, runMode, voice.phase],
+  );
+
+  const activateResult = useCallback(
+    async (result: CompileResult) => {
+      const activated = await onActivate(result);
+
+      if (activated) {
+        clearPrompt();
+      }
+    },
+    [clearPrompt, onActivate],
   );
 
   const cancelVoice = useCallback(() => {
@@ -780,7 +801,7 @@ export function RunesBar({
                     className="btn btn--ghost btn--sm"
                     onClick={() => {
                       setRunMode("instant");
-                      runCompile(prompt, presetId, "preset");
+                      void runCompile(prompt, presetId, "preset");
                     }}
                   >
                     Run the instant preset instead
@@ -905,7 +926,7 @@ export function RunesBar({
                       type="button"
                       disabled={!compileResult.verification.ok || activation !== null}
                       className="btn btn--primary"
-                      onClick={() => onActivate(compileResult)}
+                      onClick={() => void activateResult(compileResult)}
                     >
                       <Check size={14} />
                       {activation === null
@@ -1246,7 +1267,7 @@ export function RunesBar({
                       return;
                     }
 
-                    runCompile(prompt, presetId);
+                    void runCompile(prompt, presetId);
                   }}
                 />
                 {statusText.length > 0 ? (
@@ -1284,7 +1305,7 @@ export function RunesBar({
             type="button"
             disabled={!canRun}
             className="btn h-[30px] shrink-0 gap-1 rounded-[7px] border-transparent bg-[var(--brand-deep)] px-2.5 text-[12.5px] text-white disabled:border-[var(--brand-line)] disabled:bg-[var(--brand-alt)] disabled:text-[var(--brand-muted)]"
-            onClick={() => runCompile(prompt, presetId)}
+            onClick={() => void runCompile(prompt, presetId)}
           >
             {compiling ? (
               <Loader2 size={13} className="animate-spin" />

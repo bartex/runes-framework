@@ -1,6 +1,14 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useReducer,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from "react";
 import { Button } from "@/components/ui/button";
 import { cardClass } from "@/components/ui/card";
 import type { ConnectionTestResult } from "@/lib/server/connection-service";
@@ -9,6 +17,11 @@ import type { CompileResult } from "@/lib/compile/types";
 import type { RecordData, Scalar } from "@/lib/runes/schema";
 import { cn } from "@/lib/ui/cn";
 import { draftsReducer, hasDraftContent, pruneDrafts } from "@/lib/ui/drafts";
+import {
+  getAutoActivateSnapshot,
+  setAutoActivatePreference,
+  subscribeAutoActivate,
+} from "@/lib/ui/preferences";
 import { inspectDomTree } from "@/lib/ui/dom-inspector";
 import { prefersDarkScheme, themeToCssVars } from "@/lib/ui/theme";
 import { DashboardCanvas } from "./DashboardCanvas";
@@ -92,7 +105,11 @@ export function RunesShell() {
   const [compileResult, setCompileResult] = useState<CompileResult | null>(null);
   const [compileError, setCompileError] = useState<string | null>(null);
   const [compiling, setCompiling] = useState(false);
-  const [autoApply, setAutoApply] = useState(false);
+  const autoApply = useSyncExternalStore(
+    subscribeAutoActivate,
+    getAutoActivateSnapshot,
+    () => false,
+  );
   const [busy, setBusy] = useState(false);
   const [banner, setBanner] = useState<string | null>(null);
   const [draftNotice, setDraftNotice] = useState<string | null>(null);
@@ -133,6 +150,10 @@ export function RunesShell() {
       cancelled = true;
     };
   }, []);
+
+  const toggleAutoApply = () => {
+    setAutoActivatePreference(!autoApply);
+  };
 
   useEffect(() => {
     if (!inspectMode) {
@@ -316,7 +337,7 @@ export function RunesShell() {
     );
   }
 
-  const handleCompile = async (request: CompileRequestView) => {
+  const handleCompile = async (request: CompileRequestView): Promise<boolean> => {
     setCompiling(true);
     setCompileResult(null);
     setCompileError(null);
@@ -344,33 +365,41 @@ export function RunesShell() {
           await reload();
         }
 
-        return;
+        return false;
       }
 
       result = call.data as CompileResult;
       setCompileResult(result);
     } catch {
       setCompileError(NETWORK_ERROR);
-      return;
+      return false;
     } finally {
       setCompiling(false);
     }
 
-    if (autoApply && result.verification.ok) {
-      const version = await applyDiff(result.diff, result.version);
-
-      if (version !== null) {
-        setActivation({ version, previousVersion: result.version });
-      }
+    if (!autoApply || !result.verification.ok) {
+      return false;
     }
-  };
 
-  const handleActivate = async (result: CompileResult) => {
     const version = await applyDiff(result.diff, result.version);
 
-    if (version !== null) {
-      setActivation({ version, previousVersion: result.version });
+    if (version === null) {
+      return false;
     }
+
+    setActivation({ version, previousVersion: result.version });
+    return true;
+  };
+
+  const handleActivate = async (result: CompileResult): Promise<boolean> => {
+    const version = await applyDiff(result.diff, result.version);
+
+    if (version === null) {
+      return false;
+    }
+
+    setActivation({ version, previousVersion: result.version });
+    return true;
   };
 
   const handleRollback = async (version: number) => {
@@ -538,12 +567,12 @@ export function RunesShell() {
 
         <RunesBar
           onCompile={handleCompile}
-          onActivate={(result) => void handleActivate(result)}
+          onActivate={handleActivate}
           compiling={compiling}
           compileResult={compileResult}
           compileError={compileError}
           autoApply={autoApply}
-          onToggleAutoApply={() => setAutoApply((current) => !current)}
+          onToggleAutoApply={toggleAutoApply}
           pinnedLabel={pinnedRecord === null ? pinnedRuneId : `evolve · ${pinnedRecord.label}`}
           hostingMode={session.runtime.hostingMode}
           modelId={session.runtime.models.slm}
