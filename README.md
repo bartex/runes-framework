@@ -48,13 +48,13 @@ next graph version.
                     │
                     ▼
             runes.verify()                deterministic, in-process, no model in the loop
-                    │   ✗ named check + message -> back to the model or the operator
+                    │   ✗ named check + message -> one repair retry, then the operator
                     ▼   ✓
      Atomic SQLite apply (vN -> vN+1)      one transaction, defaults backfilled
      + Form State Preservation             drafts live above the renderer
                     │
                     ▼
-          1-click rollback (vN+2 = vN)    append-only history, redo works
+        1-click rollback to any vK        newer versions dropped, next diff is vK+1
 ```
 
 ## Why not the alternatives
@@ -113,6 +113,29 @@ small set of predefined components that read the graph; nothing is generated as 
 surface into the prompt context. Before each run the live DOM tree, with real screen geometry, is
 sent to the model next to the graph snapshot.
 
+## The Runes bar
+
+All Runes controls live in one floating bar, so the host app's header and sidebar stay untouched.
+
+- It shrinks to the Runes logo after 2 seconds of idle and comes back on a click, ⌘K (Ctrl+K)
+  or ⌘⇧M. Enter or ⌘Enter runs the prompt.
+- The crosshair button turns on Inspect. Click any block, table, nav item or action to pin it to
+  the prompt; the chip has an × to unpin, and the pin clears after a successful activation.
+- Ideas are built from the live app state for the page you are on. On the Overview they suggest
+  charts for unplotted metrics, missing modules or a theme switch. On an entity page they suggest
+  a field, a guard, a KPI or a nav change for that entity. The last 10 prompts you ran are skipped.
+- The result drawer shows your prompt, the model's summary, the verify checks and the operations.
+  Failed checks open the operation list by themselves. After activation the drawer hides itself
+  (Off, 3, 5 or 10 seconds; hovering keeps it open).
+- If a live diff fails `verify()`, the compile service sends the failed check codes and messages
+  back to the model once and verifies the new answer. That is at most two model calls; if the
+  repair also fails, you see the real verify failure.
+- More holds the connection card (mode, model, endpoint, voice STT, last reply, Test connection),
+  auto-activate, auto-hide, voice input, version history and Reset demo data.
+- Rolling back to an earlier version restores that exact version and drops the newer ones, so
+  there are no extra version numbers. If the rollback would delete records of entities the older
+  version does not have, the history sheet asks first.
+
 ## Measured benchmark
 
 `runes-bench` is 28 held-out scenarios across 4 domains that are not in the training data
@@ -156,12 +179,12 @@ variance (88 contrastive rollouts), and offline GRPO ran 12 steps in 331.5 s. Th
 cd framework
 npm install
 npm run dev               # http://localhost:3000
-npm test                  # 270+ tests
+npm test                  # 303 tests in 23 files
 ```
 
 With no key set, the app starts in offline demo mode and the demo presets still run (the MOC
 preset appears once Work Orders exist). Every visitor gets an isolated session on the Industrial
-Plant Ops seed at v1. **Reset demo** in the header returns to a fresh v1.
+Plant Ops seed at v1. **Reset demo data** in the bar's More menu returns to a fresh v1.
 
 The framework picks one of three hosting modes from the environment:
 
@@ -207,6 +230,7 @@ The router enforces the key rule: `FIREWORKS_API_KEY` is only sent when the base
 and the host is `fireworks.ai` or a subdomain of it. Any other base URL, including the Fireworks
 host over plain `http`, is treated as self-hosted and receives `RUNES_MODEL_API_KEY` only, if set.
 Every variable and default is listed in [`framework/.env.example`](framework/.env.example).
+More rules for contributors and coding agents are in [`AGENTS.md`](AGENTS.md).
 
 ### 4. Optional voice input
 
@@ -255,6 +279,13 @@ echo '{"graph": {...}, "diff": {...}}' | npm run --silent verify:cli
 echo '[{"graph": ...}, {"graph": ...}]' | npm run --silent verify:cli   # batch
 ```
 
+### 7. Run the Python side
+
+```bash
+cd model
+uv run pytest -q          # 71 tests, including TypeScript and Python prompt parity
+```
+
 ## Material limitations
 
 - The model emits the Runes Atomic Graph Diff DSL: 11 operations, 5 block types, 3 guard types. It
@@ -281,6 +312,17 @@ echo '[{"graph": ...}, {"graph": ...}]' | npm run --silent verify:cli   # batch
   is local to one server process, and the seed data is synthetic telemetry with no real OT
   connector. More in [`framework/docs/limits.mdx`](framework/docs/limits.mdx) and
   [`framework/docs/deploying.mdx`](framework/docs/deploying.mdx).
+
+## Next steps
+
+- Guards are single-condition today, so "block critical work orders without an assignee" can only
+  be approximated. A conditional guard type and a `remove_guard` operation are next.
+- Layout requests that move several blocks often overlap others; the model moves the requested
+  blocks but does not reflow the rest. `verify()` catches every case, and the repair retry fixes
+  some. Training on more layout edits should close the gap.
+- Muse Glimmer 1.5 came out on December 18
+  ([dev.meta.ai/models/muse-glimmer](https://dev.meta.ai/models/muse-glimmer)). Retraining
+  Runes-1 on it with the same dataset and `runes-bench` is the obvious next experiment.
 
 ## Buildathon and AI assistance disclosure
 
