@@ -27,11 +27,9 @@ DOWNLOAD_TIMEOUT = 1800
 IMAGE = (
     modal.Image.from_registry(VLLM_IMAGE)
     .entrypoint([])
-    .pip_install("hf-transfer")
     .env(
         {
             "HF_HOME": HF_CACHE_MOUNT,
-            "HF_HUB_ENABLE_HF_TRANSFER": "1",
             "VLLM_CACHE_ROOT": VLLM_CACHE_MOUNT,
             "TRITON_CACHE_DIR": f"{VLLM_CACHE_MOUNT}/triton",
             "VLLM_NO_USAGE_STATS": "1",

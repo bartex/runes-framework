@@ -1705,12 +1705,11 @@ class ModalServeTests(unittest.TestCase):
         serve_path = MODEL_ROOT / "serve" / "modal_vllm.py"
         source = serve_path.read_text(encoding="utf-8")
         ast.parse(source, filename=str(serve_path))
+        self.assertNotIn("pip_install", source)
+        self.assertNotIn("HF_HUB_ENABLE_HF_TRANSFER", source)
 
         class FakeImage:
             def entrypoint(self, *args: object, **kwargs: object) -> FakeImage:
-                return self
-
-            def pip_install(self, *args: object, **kwargs: object) -> FakeImage:
                 return self
 
             def env(self, *args: object, **kwargs: object) -> FakeImage:
