@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import shutil
 import subprocess
+import tempfile
 import time
 from pathlib import Path
 from typing import TYPE_CHECKING, Annotated
@@ -151,6 +152,7 @@ STT_IMAGE = (
         "onnxruntime-gpu",
         "optimum[onnxruntime-gpu]",
         "transformers",
+        "torch",
         "huggingface_hub>=1.33.0",
         "fastapi",
         "python-multipart",
@@ -176,37 +178,44 @@ def decode_audio_to_pcm(audio_bytes: bytes) -> np.ndarray:
     if len(audio_bytes) > STT_MAX_AUDIO_BYTES:
         raise ValueError("audio upload exceeds 10 MB")
 
-    command = [
-        "ffmpeg",
-        "-hide_banner",
-        "-loglevel",
-        "error",
-        "-i",
-        "pipe:0",
-        "-f",
-        "f32le",
-        "-acodec",
-        "pcm_f32le",
-        "-ar",
-        str(STT_SAMPLE_RATE),
-        "-ac",
-        "1",
-        "pipe:1",
-    ]
-    result = subprocess.run(
-        command, input=audio_bytes, capture_output=True, check=False
-    )
-    if result.returncode != 0:
-        detail = result.stderr.decode("utf-8", errors="replace")[:400]
-        raise ValueError(f"ffmpeg failed to decode audio: {detail}")
+    temp_path = None
+    try:
+        with tempfile.NamedTemporaryFile(suffix=".audio", delete=False) as handle:
+            handle.write(audio_bytes)
+            temp_path = handle.name
 
-    samples = np.frombuffer(result.stdout, dtype=np.float32)
-    if samples.size == 0:
-        raise ValueError("decoded audio is empty")
-    duration_seconds = samples.size / STT_SAMPLE_RATE
-    if duration_seconds > STT_MAX_AUDIO_SECONDS:
-        raise ValueError("audio exceeds 60 seconds")
-    return samples
+        command = [
+            "ffmpeg",
+            "-hide_banner",
+            "-loglevel",
+            "error",
+            "-i",
+            temp_path,
+            "-f",
+            "f32le",
+            "-acodec",
+            "pcm_f32le",
+            "-ar",
+            str(STT_SAMPLE_RATE),
+            "-ac",
+            "1",
+            "pipe:1",
+        ]
+        result = subprocess.run(command, capture_output=True, check=False)
+        if result.returncode != 0:
+            detail = result.stderr.decode("utf-8", errors="replace")[:400]
+            raise ValueError(f"ffmpeg failed to decode audio: {detail}")
+
+        samples = np.frombuffer(result.stdout, dtype=np.float32)
+        if samples.size == 0:
+            raise ValueError("decoded audio is empty")
+        duration_seconds = samples.size / STT_SAMPLE_RATE
+        if duration_seconds > STT_MAX_AUDIO_SECONDS:
+            raise ValueError("audio exceeds 60 seconds")
+        return samples
+    finally:
+        if temp_path is not None:
+            Path(temp_path).unlink(missing_ok=True)
 
 
 def select_stt_provider() -> str:
@@ -229,14 +238,14 @@ def load_stt_pipeline() -> tuple[object, object, str]:
     processor = AutoProcessor.from_pretrained(STT_MODEL_REPO)
     try:
         model = ORTModelForSpeechSeq2Seq.from_pretrained(
-            STT_MODEL_REPO, provider=provider
+            STT_MODEL_REPO, subfolder="onnx", provider=provider
         )
     except Exception:
         if provider == "CPUExecutionProvider":
             raise
         provider = "CPUExecutionProvider"
         model = ORTModelForSpeechSeq2Seq.from_pretrained(
-            STT_MODEL_REPO, provider=provider
+            STT_MODEL_REPO, subfolder="onnx", provider=provider
         )
 
     _STT_STATE["model"] = model
@@ -248,12 +257,7 @@ def load_stt_pipeline() -> tuple[object, object, str]:
 def transcribe_pcm(samples: np.ndarray) -> str:
     model, processor, _provider = load_stt_pipeline()
     inputs = processor(samples, sampling_rate=STT_SAMPLE_RATE, return_tensors="pt")
-    forced_decoder_ids = processor.get_decoder_prompt_ids(
-        language="en", task="transcribe"
-    )
-    generated = model.generate(
-        inputs.input_features, forced_decoder_ids=forced_decoder_ids
-    )
+    generated = model.generate(inputs.input_features, language="en", task="transcribe")
     text = processor.batch_decode(generated, skip_special_tokens=True)[0]
     return text.strip()
 

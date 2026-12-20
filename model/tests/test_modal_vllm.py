@@ -8,6 +8,7 @@ import sys
 import types
 import unittest
 from pathlib import Path
+from typing import ClassVar
 from unittest.mock import Mock, patch
 
 import numpy as np
@@ -92,21 +93,33 @@ class AudioDecodeTests(unittest.TestCase):
         completed = types.SimpleNamespace(
             returncode=0, stdout=samples.tobytes(), stderr=b""
         )
-        run_mock = Mock(return_value=completed)
+        seen = {}
 
-        with patch.object(serve_module.subprocess, "run", run_mock):
+        def fake_run(command, capture_output: bool, check: bool):
+            input_path = command[command.index("-i") + 1]
+            seen["command"] = command
+            seen["path"] = input_path
+            seen["exists_during_run"] = Path(input_path).is_file()
+            seen["file_bytes"] = Path(input_path).read_bytes()
+            return completed
+
+        with patch.object(serve_module.subprocess, "run", fake_run):
             decoded = serve_module.decode_audio_to_pcm(b"fake-webm-audio")
 
         self.assertEqual(decoded.dtype, np.float32)
         self.assertEqual(decoded.size, 16000)
-        command = run_mock.call_args.args[0]
+        self.assertTrue(seen["exists_during_run"])
+        self.assertEqual(seen["file_bytes"], b"fake-webm-audio")
+        self.assertFalse(Path(seen["path"]).exists())
+
+        command = seen["command"]
         self.assertEqual(command[0], "ffmpeg")
         self.assertEqual(command[-1], "pipe:1")
+        self.assertNotIn("pipe:0", command)
         self.assertEqual(command[command.index("-ar") + 1], "16000")
         self.assertEqual(command[command.index("-ac") + 1], "1")
         self.assertEqual(command[command.index("-f") + 1], "f32le")
         self.assertEqual(command[command.index("-acodec") + 1], "pcm_f32le")
-        self.assertEqual(run_mock.call_args.kwargs["input"], b"fake-webm-audio")
 
     def test_decode_audio_rejects_empty_and_oversized_uploads(self) -> None:
         run_mock = Mock()
@@ -132,11 +145,18 @@ class AudioDecodeTests(unittest.TestCase):
 
     def test_decode_audio_handles_ffmpeg_failure_and_empty_output(self) -> None:
         failed = types.SimpleNamespace(returncode=1, stdout=b"", stderr=b"invalid data")
+        seen = {}
+
+        def fake_run(command, capture_output: bool, check: bool):
+            seen["path"] = command[command.index("-i") + 1]
+            return failed
+
         with (
-            patch.object(serve_module.subprocess, "run", Mock(return_value=failed)),
+            patch.object(serve_module.subprocess, "run", fake_run),
             self.assertRaisesRegex(ValueError, "ffmpeg"),
         ):
             serve_module.decode_audio_to_pcm(b"bad-audio")
+        self.assertFalse(Path(seen["path"]).exists())
 
         empty = types.SimpleNamespace(returncode=0, stdout=b"", stderr=b"")
         with (
@@ -172,8 +192,13 @@ class SttProviderTests(unittest.TestCase):
                 self.provider = provider
 
         class FakeOrtModel:
+            subfolders: ClassVar[list[str]] = []
+
             @classmethod
-            def from_pretrained(cls, repo: str, provider: str) -> FakeModel:
+            def from_pretrained(
+                cls, repo: str, subfolder: str, provider: str
+            ) -> FakeModel:
+                cls.subfolders.append(subfolder)
                 if provider == "CUDAExecutionProvider":
                     raise RuntimeError("CUDA provider unavailable")
                 return FakeModel(provider)
@@ -209,6 +234,7 @@ class SttProviderTests(unittest.TestCase):
             self.assertEqual(provider, "CPUExecutionProvider")
             self.assertEqual(model.provider, "CPUExecutionProvider")
             self.assertIsInstance(processor, FakeProcessor)
+            self.assertEqual(FakeOrtModel.subfolders, ["onnx", "onnx"])
         finally:
             serve_module._STT_STATE.clear()
 
@@ -220,7 +246,6 @@ class TranscribeTests(unittest.TestCase):
 
         class FakeProcessor:
             def __init__(self) -> None:
-                self.decoder_prompt_kwargs = None
                 self.decode_kwargs = None
 
             def __call__(
@@ -230,10 +255,6 @@ class TranscribeTests(unittest.TestCase):
                 self.return_tensors = return_tensors
                 return FakeInputs()
 
-            def get_decoder_prompt_ids(self, language: str, task: str):
-                self.decoder_prompt_kwargs = {"language": language, "task": task}
-                return [[50258, 50259, 50359]]
-
             def batch_decode(self, generated, skip_special_tokens: bool):
                 self.decode_kwargs = {"skip_special_tokens": skip_special_tokens}
                 return ["  hello from runes  "]
@@ -242,10 +263,11 @@ class TranscribeTests(unittest.TestCase):
             def __init__(self) -> None:
                 self.generate_kwargs = None
 
-            def generate(self, input_features, forced_decoder_ids):
+            def generate(self, input_features, language: str, task: str):
                 self.generate_kwargs = {
                     "input_features": input_features,
-                    "forced_decoder_ids": forced_decoder_ids,
+                    "language": language,
+                    "task": task,
                 }
                 return [[1, 2, 3]]
 
@@ -263,14 +285,10 @@ class TranscribeTests(unittest.TestCase):
         self.assertEqual(text, "hello from runes")
         self.assertEqual(processor.sampling_rate, 16000)
         self.assertEqual(processor.return_tensors, "pt")
-        self.assertEqual(
-            processor.decoder_prompt_kwargs, {"language": "en", "task": "transcribe"}
-        )
         self.assertEqual(processor.decode_kwargs, {"skip_special_tokens": True})
         self.assertEqual(model.generate_kwargs["input_features"], "input-features")
-        self.assertEqual(
-            model.generate_kwargs["forced_decoder_ids"], [[50258, 50259, 50359]]
-        )
+        self.assertEqual(model.generate_kwargs["language"], "en")
+        self.assertEqual(model.generate_kwargs["task"], "transcribe")
 
 
 class SttConfigTests(unittest.TestCase):
