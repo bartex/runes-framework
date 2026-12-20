@@ -153,3 +153,50 @@ export async function requestTranscription(
 
   return { ok: true, text };
 }
+
+export const SPEECH_RMS_THRESHOLD = 0.035;
+export const SPEECH_ONSET_MS = 150;
+export const SILENCE_STOP_MS = 1500;
+
+export interface SilenceState {
+  speechStarted: boolean;
+  aboveSince: number | null;
+  belowSince: number | null;
+}
+
+export interface SilenceStep {
+  state: SilenceState;
+  shouldStop: boolean;
+}
+
+export const SILENCE_INITIAL: SilenceState = {
+  speechStarted: false,
+  aboveSince: null,
+  belowSince: null,
+};
+
+export function silenceStep(state: SilenceState, rms: number, nowMs: number): SilenceStep {
+  const speaking = rms >= SPEECH_RMS_THRESHOLD;
+
+  if (speaking) {
+    const aboveSince = state.aboveSince ?? nowMs;
+    const speechStarted = state.speechStarted || nowMs - aboveSince >= SPEECH_ONSET_MS;
+
+    return {
+      state: { speechStarted, aboveSince, belowSince: null },
+      shouldStop: false,
+    };
+  }
+
+  if (!state.speechStarted) {
+    return { state: { ...state, aboveSince: null }, shouldStop: false };
+  }
+
+  const belowSince = state.belowSince ?? nowMs;
+  const shouldStop = nowMs - belowSince >= SILENCE_STOP_MS;
+
+  return {
+    state: { speechStarted: true, aboveSince: null, belowSince },
+    shouldStop,
+  };
+}

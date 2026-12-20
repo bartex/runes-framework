@@ -21,6 +21,7 @@ export class AudioCaptureError extends Error {
 export interface AudioCapture {
   mimeType: string;
   readLevel(): number | null;
+  readRms(): number | null;
   stop(): Promise<Blob>;
   cancel(): void;
 }
@@ -142,6 +143,22 @@ export async function startAudioCapture(): Promise<AudioCapture> {
     throw new AudioCaptureError("failed");
   }
 
+  const computeRms = (): number | null => {
+    if (meter === null || samples === null) {
+      return null;
+    }
+
+    meter.analyser.getByteTimeDomainData(samples);
+    let sumOfSquares = 0;
+
+    for (const sample of samples) {
+      const centered = (sample - SAMPLE_CENTER) / SAMPLE_CENTER;
+      sumOfSquares += centered * centered;
+    }
+
+    return Math.sqrt(sumOfSquares / samples.length);
+  };
+
   const resolvedMimeType = () => {
     if (recorder.mimeType.length > 0) {
       return recorder.mimeType;
@@ -158,20 +175,15 @@ export async function startAudioCapture(): Promise<AudioCapture> {
     get mimeType() {
       return resolvedMimeType();
     },
+    readRms() {
+      return computeRms();
+    },
     readLevel() {
-      if (meter === null || samples === null) {
+      const rms = computeRms();
+
+      if (rms === null) {
         return null;
       }
-
-      meter.analyser.getByteTimeDomainData(samples);
-      let sumOfSquares = 0;
-
-      for (const sample of samples) {
-        const centered = (sample - SAMPLE_CENTER) / SAMPLE_CENTER;
-        sumOfSquares += centered * centered;
-      }
-
-      const rms = Math.sqrt(sumOfSquares / samples.length);
 
       return Math.min(1, rms * LEVEL_GAIN);
     },

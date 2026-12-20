@@ -6,7 +6,11 @@ import {
   isVoiceShortcut,
   pickRecorderMimeType,
   requestTranscription,
+  SILENCE_INITIAL,
+  SILENCE_STOP_MS,
+  silenceStep,
   voiceShortcutLabel,
+  type SilenceState,
 } from "./voice";
 
 function shortcut(overrides: Partial<Parameters<typeof isVoiceShortcut>[0]> = {}) {
@@ -112,5 +116,67 @@ describe("requestTranscription", () => {
       ok: false,
       message: "The transcription service could not be reached.",
     });
+  });
+});
+
+const LOUD = 0.08;
+const QUIET = 0.005;
+const FRAME_MS = 50;
+
+function feed(levels: number[], startMs = 0) {
+  let state: SilenceState = SILENCE_INITIAL;
+  let stoppedAt: number | null = null;
+
+  levels.forEach((level, index) => {
+    const now = startMs + index * FRAME_MS;
+    const step = silenceStep(state, level, now);
+    state = step.state;
+
+    if (step.shouldStop && stoppedAt === null) {
+      stoppedAt = now;
+    }
+  });
+
+  return { state, stoppedAt };
+}
+
+function frames(level: number, durationMs: number): number[] {
+  return Array.from({ length: durationMs / FRAME_MS }, () => level);
+}
+
+describe("silence auto-stop", () => {
+  it("never stops before speech has started", () => {
+    const result = feed(frames(QUIET, 5000));
+
+    expect(result.stoppedAt).toBeNull();
+    expect(result.state.speechStarted).toBe(false);
+  });
+
+  it("ignores a click shorter than the speech onset", () => {
+    const result = feed([LOUD, ...frames(QUIET, 3000)]);
+
+    expect(result.state.speechStarted).toBe(false);
+    expect(result.stoppedAt).toBeNull();
+  });
+
+  it("stops 1.5 s after speech ends", () => {
+    const speech = frames(LOUD, 600);
+    const result = feed([...speech, ...frames(QUIET, 2500)]);
+    const silenceStartedAt = speech.length * FRAME_MS;
+
+    expect(result.state.speechStarted).toBe(true);
+    expect(result.stoppedAt).toBe(silenceStartedAt + SILENCE_STOP_MS);
+  });
+
+  it("resets the silence timer when speech resumes", () => {
+    const result = feed([
+      ...frames(LOUD, 600),
+      ...frames(QUIET, 1000),
+      ...frames(LOUD, 400),
+      ...frames(QUIET, 1000),
+    ]);
+
+    expect(result.stoppedAt).toBeNull();
+    expect(result.state.belowSince).not.toBeNull();
   });
 });

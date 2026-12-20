@@ -8,6 +8,7 @@ import {
   CornerDownLeft,
   Ellipsis,
   History,
+  Lightbulb,
   Loader2,
   Minimize2,
   Mic,
@@ -26,10 +27,12 @@ import {
 } from "react";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/ui/cn";
-import { COMPILE_PRESETS, missingPresetEntities } from "@/lib/compile/presets";
 import type { CompileResult, ModelSlot } from "@/lib/compile/types";
 import type { HostingMode } from "@/lib/compile/model-router";
 import type { VersionSummary } from "@/lib/db/session-store";
+import type { TelemetryPoint } from "@/lib/runes/datasource";
+import type { AppGraph } from "@/lib/runes/schema";
+import { buildDynamicIdeas } from "@/lib/ui/ideas";
 import type { ConnectionTestResult, ConnectionTestStatus } from "@/lib/server/connection-service";
 import type { CheckStatus } from "@/lib/runes/engine";
 import type { StoredRecord } from "@/lib/runes/schema";
@@ -76,6 +79,8 @@ import {
   isMacPlatform,
   isVoiceShortcut,
   requestTranscription,
+  SILENCE_INITIAL,
+  silenceStep,
   VOICE_NOTICE_TIMEOUT_MS,
   voiceShortcutLabel,
 } from "@/lib/ui/voice";
@@ -136,11 +141,12 @@ export interface ActivationInfo {
 interface RunesBarProps {
   onCompile: (request: CompileRequestView) => Promise<boolean>;
   hostingMode: HostingMode;
+  graph: AppGraph;
+  telemetry: readonly TelemetryPoint[];
   modelId: string;
   endpoint: string;
   sttConfigured: boolean;
   sttModel: string | null;
-  entityIds: readonly string[];
   onActivate: (result: CompileResult) => Promise<boolean>;
   compiling: boolean;
   compileResult: CompileResult | null;
@@ -237,6 +243,8 @@ function Metric({ label, value }: { label: string; value: string }) {
 }
 
 const MOTION_EASE = "ease-[cubic-bezier(0.22,1,0.36,1)]";
+const COLLAPSE_DURATION = "duration-[450ms]";
+const IDLE_COLLAPSE_MS = 2000;
 const MILLISECONDS_PER_SECOND = 1000;
 
 function dismissOptionLabel(seconds: number): string {
@@ -311,11 +319,12 @@ function Toggle({
 export function RunesBar({
   onCompile,
   hostingMode,
+  graph,
+  telemetry,
   modelId,
   endpoint,
   sttConfigured,
   sttModel,
-  entityIds,
   onActivate,
   compiling,
   compileResult,
@@ -361,6 +370,10 @@ export function RunesBar({
     serverResultDismissSnapshot,
   );
   const [drawerHovered, setDrawerHovered] = useState(false);
+  const [ideasOpen, setIdeasOpen] = useState(false);
+  const [barHovered, setBarHovered] = useState(false);
+  const silenceRef = useRef(SILENCE_INITIAL);
+  const autoStopRef = useRef<() => void>(() => undefined);
   const [voice, dispatchVoice] = useReducer(voiceReducer, VOICE_INITIAL);
   const [voiceNotice, setVoiceNotice] = useState<string | null>(null);
   const [levels, setLevels] = useState<number[]>(() => voiceLevels(0));
@@ -396,11 +409,12 @@ export function RunesBar({
   const hasResult = compiling || compileResult !== null || compileError !== null;
   const showDrawer = drawerOpen && hasResult;
   const activeTab: DrawerTab = drawerTab ?? defaultTab(compileResult);
-  const ideas = COMPILE_PRESETS.filter(
-    (preset) => missingPresetEntities(preset, entityIds).length === 0,
+  const offline = hostingMode === "offline-preset";
+  const ideas = useMemo(
+    () => buildDynamicIdeas({ graph, records, telemetry, history, offline: offline }),
+    [graph, records, telemetry, history, offline],
   );
   const voiceBusy = voice.phase === "recording" || voice.phase === "transcribing";
-  const offline = hostingMode === "offline-preset";
   const needsPreset = effectiveCompileMode("live", hostingMode) === "preset";
   const missingPreset = needsPreset && presetId === undefined;
   const canRun = prompt.trim().length > 0 && !compiling && !voiceBusy && !missingPreset;
@@ -488,7 +502,7 @@ export function RunesBar({
   }, [voiceNotice]);
 
   useEffect(() => {
-    if (!panel.moreOpen && panel.sheet === "none") {
+    if (!panel.moreOpen && panel.sheet === "none" && !ideasOpen) {
       return;
     }
 
@@ -506,12 +520,13 @@ export function RunesBar({
       dispatchPanel({ type: "dismiss" });
       setPendingRollback(null);
       setResetConfirm(false);
+      setIdeasOpen(false);
     };
 
     document.addEventListener("pointerdown", onPointerDown);
 
     return () => document.removeEventListener("pointerdown", onPointerDown);
-  }, [panel.moreOpen, panel.sheet]);
+  }, [panel.moreOpen, panel.sheet, ideasOpen]);
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
@@ -558,6 +573,11 @@ export function RunesBar({
         return;
       }
 
+      if (ideasOpen) {
+        setIdeasOpen(false);
+        return;
+      }
+
       if (moreOpen) {
         dispatchPanel({ type: "close-more" });
         return;
@@ -577,7 +597,7 @@ export function RunesBar({
     window.addEventListener("keydown", onKeyDown);
 
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [cancelVoice, moreOpen, sheet, showDrawer, voice.phase]);
+  }, [cancelVoice, ideasOpen, moreOpen, sheet, showDrawer, voice.phase]);
 
   const autoHideActive =
     showDrawer &&
@@ -617,9 +637,39 @@ export function RunesBar({
       prompt,
       drawerOpen: showDrawer,
       moreOpen,
-      sheetOpen: sheet !== "none",
+      sheetOpen: sheet !== "none" || ideasOpen,
     });
   });
+
+  const idleForCollapse =
+    !minimized &&
+    !focused &&
+    !barHovered &&
+    voiceNotice === null &&
+    canAutoMinimize({
+      compiling,
+      voiceBusy,
+      prompt,
+      drawerOpen: showDrawer,
+      moreOpen,
+      sheetOpen: sheet !== "none" || ideasOpen,
+    });
+
+  useEffect(() => {
+    if (!idleForCollapse) {
+      return;
+    }
+
+    const timer = window.setTimeout(() => {
+      if (startingRef.current) {
+        return;
+      }
+
+      setMinimized(true);
+    }, IDLE_COLLAPSE_MS);
+
+    return () => window.clearTimeout(timer);
+  }, [idleForCollapse]);
 
   useEffect(() => {
     if (minimized) {
@@ -654,14 +704,24 @@ export function RunesBar({
     const timer = window.setInterval(() => dispatchVoice({ type: "tick" }), TICK_MS);
     const levelsTimer = window.setInterval(() => {
       step += 1;
-      const level = captureRef.current?.readLevel() ?? null;
+      const capture = captureRef.current;
+      const rms = capture === null ? null : capture.readRms();
 
-      if (level === null) {
+      if (rms === null || capture === null) {
         setLevels(voiceLevels(step));
         return;
       }
 
+      const level = capture.readLevel() ?? 0;
       setLevels((current) => [...current.slice(1), Math.max(0.15, level)]);
+
+      const silence = silenceStep(silenceRef.current, rms, performance.now());
+      silenceRef.current = silence.state;
+
+      if (silence.shouldStop) {
+        silenceRef.current = SILENCE_INITIAL;
+        autoStopRef.current();
+      }
     }, LEVEL_INTERVAL_MS);
 
     return () => {
@@ -730,6 +790,7 @@ export function RunesBar({
     }
 
     captureRef.current = capture;
+    silenceRef.current = SILENCE_INITIAL;
     setLevels(voiceLevels(0));
     dispatchVoice({ type: "start" });
   }
@@ -811,6 +872,9 @@ export function RunesBar({
 
   useEffect(() => {
     shortcutRef.current = handleVoiceShortcut;
+    autoStopRef.current = () => {
+      void stopVoice();
+    };
   });
 
   function minimizeBar() {
@@ -826,7 +890,19 @@ export function RunesBar({
     setMinimized(false);
   }
 
-  function chooseIdea(presetPrompt: string, preset: string) {
+  function toggleIdeas() {
+    const next = !ideasOpen;
+
+    if (next) {
+      setDrawerOpen(false);
+      dispatchPanel({ type: "dismiss" });
+    }
+
+    setIdeasOpen(next);
+  }
+
+  function chooseIdea(presetPrompt: string, preset: string | undefined) {
+    setIdeasOpen(false);
     setPrompt(presetPrompt);
     setPresetId(preset);
     setVoiceNotice(null);
@@ -897,7 +973,8 @@ export function RunesBar({
         title={`Open Runes · ${openLabel}`}
         className={cn(
           "absolute bottom-0 left-1/2 inline-flex h-11 w-11 -translate-x-1/2 items-center justify-center rounded-full border border-[var(--brand-line)] bg-[var(--brand-surface)] shadow-[0_1px_0_rgba(11,15,13,0.04),0_14px_32px_-16px_rgba(11,15,13,0.45)]",
-          "transition-[opacity,scale] duration-[240ms] motion-reduce:transition-none",
+          "transition-[opacity,scale] motion-reduce:transition-none",
+          COLLAPSE_DURATION,
           MOTION_EASE,
           "focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--brand-deep)]",
           minimized ? "pointer-events-auto scale-100 opacity-100 hover:scale-105" : "",
@@ -909,10 +986,13 @@ export function RunesBar({
       </button>
       <div
         ref={rootRef}
+        onPointerEnter={() => setBarHovered(true)}
+        onPointerLeave={() => setBarHovered(false)}
         inert={minimized}
         aria-hidden={minimized}
         className={cn(
-          "w-full transition-[max-width,opacity,scale] duration-[240ms] motion-reduce:transition-none",
+          "w-full transition-[max-width,opacity,scale] motion-reduce:transition-none",
+          COLLAPSE_DURATION,
           MOTION_EASE,
           minimized ? "pointer-events-none max-w-11 scale-[0.96] opacity-0" : "",
           minimized ? "" : "pointer-events-auto max-w-[880px] scale-100 opacity-100",
@@ -1404,26 +1484,28 @@ export function RunesBar({
           </section>
         </Reveal>
 
-        <Reveal
-          open={focused && prompt.trim().length === 0 && !compiling && voice.phase === "idle"}
-        >
+        <Reveal open={ideasOpen && !compiling && voice.phase === "idle"}>
           <section aria-label="Ideas" className={panelClass("p-3")}>
             <p className="mb-1 px-1 text-[11px] text-[var(--brand-muted)]">
-              Ideas · click to fill the field, Enter to run
+              {offline
+                ? "Ideas · instant presets, click to fill the field"
+                : "Ideas from this app right now · click to fill the field, Enter to run"}
             </p>
             <ul className="flex flex-col">
-              {ideas.map((preset) => (
-                <li key={preset.id}>
+              {ideas.map((idea) => (
+                <li key={idea.id}>
                   <button
                     type="button"
                     className="flex w-full items-center justify-between gap-3 rounded-[7px] px-1.5 py-1.5 text-left text-[13px] hover:bg-[var(--brand-hover)]"
                     onMouseDown={(event) => event.preventDefault()}
-                    onClick={() => chooseIdea(preset.prompt, preset.id)}
+                    onClick={() => chooseIdea(idea.prompt, idea.presetId)}
                   >
-                    <span className="truncate">{preset.prompt}</span>
-                    <span className="shrink-0 rounded-full border border-[var(--brand-line)] px-2 py-0.5 font-mono text-[10px] text-[var(--brand-muted)]">
-                      instant
-                    </span>
+                    <span className="truncate">{idea.prompt}</span>
+                    {idea.presetId === undefined ? null : (
+                      <span className="shrink-0 rounded-full border border-[var(--brand-line)] px-2 py-0.5 font-mono text-[10px] text-[var(--brand-muted)]">
+                        instant
+                      </span>
+                    )}
                   </button>
                 </li>
               ))}
@@ -1484,7 +1566,9 @@ export function RunesBar({
                     />
                   ))}
                 </span>
-                <span className="flex-1 truncate text-xs text-[var(--brand-muted)]">Listening</span>
+                <span className="flex-1 truncate text-xs text-[var(--brand-muted)]">
+                  Listening · pauses to send · Esc cancel
+                </span>
                 <button
                   type="button"
                   className="btn btn--ghost btn--sm h-6"
@@ -1565,6 +1649,21 @@ export function RunesBar({
                     {statusText}
                   </span>
                 ) : null}
+                <button
+                  type="button"
+                  aria-label="Ideas"
+                  aria-expanded={ideasOpen}
+                  title="Ideas"
+                  className={cn(
+                    "inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-[6px]",
+                    ideasOpen
+                      ? "bg-[var(--brand-accent-soft)] text-[var(--brand-deep)]"
+                      : "text-[var(--brand-muted)] hover:bg-[var(--brand-hover)] hover:text-[var(--brand-ink)]",
+                  )}
+                  onClick={toggleIdeas}
+                >
+                  <Lightbulb size={14} />
+                </button>
                 {voiceEnabled ? (
                   <button
                     type="button"
