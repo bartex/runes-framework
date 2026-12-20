@@ -132,6 +132,7 @@ interface RepairInput {
 const BLOCK_CONFIG_ERROR_CODE = "invalid_block_config";
 const BLOCK_MISSING_CODE = "block_missing";
 const REQUIRED_FIELD_CODE = "required_field_without_default";
+const BLOCK_ENTITY_CODES = new Set(["block_entity_required", "block_entity_missing"]);
 
 const FIELD_HINT =
   'Field types are exactly "string" | "number" | "boolean" | "enum" | "datetime" | "reference"; ' +
@@ -151,6 +152,12 @@ const BLOCK_CONFIG_HINT =
 const BLOCK_MISSING_HINT =
   "That block is not in the current graph: use add_dashboard_block with a free position, " +
   "not update_dashboard_block.";
+
+const BLOCK_ENTITY_HINT =
+  'alarm_table and entity_table blocks need a top-level "entityId" on the block object that ' +
+  'names an existing entity (for example "entityId": "alarm"), not a key inside config.';
+
+const ENTITY_ID_PATTERN = /\bentityId\b/;
 
 const FIELD_ERROR_PATTERN = /\bfield\b|\.type\b|enum value|Invalid option/i;
 const CONFIG_ERROR_PATTERN = /\bconfig\b/i;
@@ -181,6 +188,12 @@ function repairHints(errors: readonly VerifyIssue[]): string[] {
     if (error.code === BLOCK_MISSING_CODE) {
       hints.add(BLOCK_MISSING_HINT);
     }
+
+    const entityIdInConfig = isSchemaError && ENTITY_ID_PATTERN.test(error.message);
+
+    if (BLOCK_ENTITY_CODES.has(error.code) || entityIdInConfig) {
+      hints.add(BLOCK_ENTITY_HINT);
+    }
   }
 
   return [...hints];
@@ -190,9 +203,11 @@ export function buildRepairMessage(verification: VerifyResult): string {
   const errors = verification.errors.slice(0, MAX_REPAIR_ERRORS);
   const failures = errors.map((error) => `${error.code}: ${error.message}`).join("; ");
   const hints = repairHints(errors);
-  const base = `Your previous diff failed verify(): ${failures}.`;
+  const base = `Your previous diff was rejected by verify() and was NOT applied to the graph: ${failures}.`;
   const request =
-    "Return a corrected Atomic Graph Diff JSON that fixes this error without overlapping any existing blocks.";
+    "Return a COMPLETE replacement Atomic Graph Diff JSON against the unchanged graph " +
+    "(do NOT emit update_dashboard_block for a block your rejected diff tried to add), " +
+    "without overlapping any existing blocks.";
 
   if (hints.length === 0) {
     return `${base} ${request}`;

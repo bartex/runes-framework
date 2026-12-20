@@ -423,7 +423,9 @@ describe("one-shot verify() repair", () => {
 
     expect(roles).toEqual(["system", "user", "assistant", "user"]);
     expect(JSON.parse(sent.messages[2].content)).toEqual(overlapDiff);
-    expect(repairMessage).toContain("Your previous diff failed verify(): block_overlap:");
+    expect(repairMessage).toContain(
+      "Your previous diff was rejected by verify() and was NOT applied to the graph: block_overlap:",
+    );
     expect(repairMessage).toContain("without overlapping any existing blocks");
   });
 
@@ -545,7 +547,25 @@ describe("buildRepairMessage hints", () => {
     const message = buildRepairMessage(failedWith("block_overlap", "Blocks overlap"));
 
     expect(message).toBe(
-      "Your previous diff failed verify(): block_overlap: Blocks overlap. Return a corrected Atomic Graph Diff JSON that fixes this error without overlapping any existing blocks.",
+      "Your previous diff was rejected by verify() and was NOT applied to the graph: block_overlap: Blocks overlap. Return a COMPLETE replacement Atomic Graph Diff JSON against the unchanged graph (do NOT emit update_dashboard_block for a block your rejected diff tried to add), without overlapping any existing blocks.",
     );
+  });
+
+  it("says the rejected diff was not applied, so added blocks must be re-added", () => {
+    const message = buildRepairMessage(failedWith("block_overlap", "Blocks overlap"));
+
+    expect(message).toContain("was NOT applied to the graph");
+    expect(message).toContain("do NOT emit update_dashboard_block for a block");
+  });
+
+  it.each([
+    ["block_entity_required", 'Block "open_alarms_table" of type alarm_table needs an entityId'],
+    ["block_entity_missing", 'Block "open_alarms_table" points to unknown entity "alarms"'],
+    ["invalid_diff_schema", 'ops.0.block.config: Unrecognized key: "entityId"'],
+  ])("reminds that tables need a top-level entityId for %s", (code, text) => {
+    const message = buildRepairMessage(failedWith(code, text));
+
+    expect(message).toContain('need a top-level "entityId" on the block object');
+    expect(message).toContain("not a key inside config");
   });
 });
