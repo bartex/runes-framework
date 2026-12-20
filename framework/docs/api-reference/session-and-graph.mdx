@@ -1,0 +1,187 @@
+---
+title: Session and Graph API
+description: Copy-paste calls for session state, reset, verify, apply and rollback, with status codes and error shapes.
+order: 19
+---
+
+Here is a complete session flow in five commands.
+
+```bash
+# 1. Open a session and keep the cookie. Creates a seeded v1 on first call.
+curl -s http://localhost:3000/api/session -c cookies.txt | jq '.graph.version'
+
+# 2. Check a diff without changing anything.
+jq -c '{diff: ., expectedVersion: 1}' work-orders.json > body.json
+curl -s -X POST http://localhost:3000/api/graph/verify \
+  -H 'content-type: application/json' -b cookies.txt -d @body.json \
+  | jq '.verification.ok'
+
+# 3. Apply the same body. Creates v2.
+curl -s -X POST http://localhost:3000/api/graph/apply \
+  -H 'content-type: application/json' -b cookies.txt -d @body.json \
+  | jq '.graph.version'
+
+# 4. Roll back to v1. Restores v1 and discards v2.
+curl -s -X POST http://localhost:3000/api/graph/rollback \
+  -H 'content-type: application/json' -b cookies.txt \
+  -d '{"targetVersion":1,"expectedVersion":2}' | jq '.newVersion'
+
+# 5. Reset the session to a fresh v1.
+curl -s -X POST http://localhost:3000/api/session/reset -b cookies.txt \
+  | jq '.graph.version'
+```
+
+Outputs: `1`, `true`, `2`, `1`, `1`.
+
+## Shared rules
+
+- Every route is scoped to one session.
+- Session id comes from the `runes_session` cookie, or in development from the `x-runes-session`
+  header. The response always echoes `x-runes-session`.
+- New sessions get a random UUID v4 cookie: `httpOnly`, `sameSite: lax`, `secure` in production,
+  7-day lifetime.
+- Responses are JSON with `Cache-Control: no-store`.
+- Bodies must be JSON, up to 256 KB. Empty body is `{}`.
+- Errors use one shape:
+
+```json
+{
+  "error": {
+    "status": 422,
+    "code": "diff_rejected",
+    "message": "verify() rejected the diff; the graph was not changed",
+    "details": {}
+  }
+}
+```
+
+Other transport errors: `413 payload_too_large`, `415 unsupported_media_type`, `400 invalid_json`,
+`500 internal_error`.
+
+## GET /api/session
+
+Returns the full session state. Creates and seeds the session on first call.
+
+```json
+{
+  "presetId": "industrial_plant",
+  "graph": { "id": "plant_ops", "version": 1, "...": "full AppGraph" },
+  "history": [
+    { "version": 1, "summary": "Seed graph", "createdAt": "2026-12-16T10:00:00.000Z", "entityIds": ["asset", "alarm"] }
+  ],
+  "records": [
+    { "id": "asset-t1", "entityId": "asset", "data": { "name": "Turbine-T1", "kind": "turbine", "status": "degraded", "load_pct": 92 } }
+  ],
+  "telemetry": [
+    { "assetId": "asset-t1", "metricKey": "temperature", "ts": "2026-12-16T09:59:00.000Z", "value": 604.12 }
+  ],
+  "runtime": {
+    "liveInference": true,
+    "hostingMode": "self-hosted",
+    "endpoint": "http://localhost:8000/v1",
+    "sttConfigured": true,
+    "sttModel": "Systran/faster-whisper-small.en",
+    "sttEndpoint": "https://example--runes-stt.modal.run",
+    "models": {
+      "slm": "runes-1-30b",
+      "base": "runes-1-30b",
+      "frontier": "runes-1-30b"
+    }
+  }
+}
+```
+
+`history` lists every version oldest first with `{ version, summary, createdAt, entityIds }`.
+`runtime.hostingMode` is the hosted-provider mode, `self-hosted` or `offline-preset`.
+`runtime.endpoint` is the model base URL, credential-redacted: the response keeps only the origin
+and path, so user info, query and fragment never appear. `runtime.sttConfigured` is true when
+`RUNES_STT_BASE_URL` is set; `runtime.sttModel` is `Systran/faster-whisper-small.en` or `null`,
+and `runtime.sttEndpoint` is the credential-redacted STT base URL or `null`. `runtime.models`
+gives the model id for each slot (`slm`, `base`, `frontier`); compile uses the `slm` slot unless
+the request says otherwise.
+
+## POST /api/session/reset
+
+Deletes only this session's versions, records and telemetry, then reseeds `v1`. Body ignored.
+Returns the same shape as `GET /api/session` with `graph.version: 1`. The browser clears form
+drafts after a successful reset.
+
+## POST /api/graph/verify
+
+Body: `{ "diff": <AtomicGraphDiff>, "expectedVersion"?: number }` (strict object).
+
+`200`:
+
+```json
+{ "version": 1, "verification": { "ok": true, "checks": [], "errors": [], "warnings": [] } }
+```
+
+A failed verification is still `200` with `verification.ok: false`.
+
+| Status | Code | When |
+| ------ | ---- | ---- |
+| 400 | `invalid_request` | Body shape is wrong |
+| 409 | `version_conflict` | `expectedVersion` is stale; `details.currentVersion` is set |
+
+## POST /api/graph/apply
+
+Same body as verify. If verification passes, appends `vN+1` in one transaction, backfills
+defaults for `add_field` ops with a `defaultValue`, and deletes records whose entity is not in the
+new graph.
+
+`200`:
+
+```json
+{ "graph": { "id": "plant_ops", "version": 2 }, "verification": { "ok": true } }
+```
+
+The new version stores the diff and uses `diff.summary` as its summary.
+
+| Status | Code | When |
+| ------ | ---- | ---- |
+| 400 | `invalid_request` | Body shape is wrong |
+| 409 | `version_conflict` | `expectedVersion` is stale |
+| 422 | `diff_rejected` | `verify()` rejected it. `details` is the full `VerifyResult` |
+
+## POST /api/graph/rollback
+
+Body: `{ "targetVersion": number, "expectedVersion"?: number }`.
+
+Restores the target graph as the current version and deletes every version newer than the target
+in the same transaction. Records of entities not in the restored graph are deleted.
+
+`200`:
+
+```json
+{ "graph": { "id": "plant_ops", "version": 1 }, "targetVersion": 1, "newVersion": 1 }
+```
+
+| Status | Code | When |
+| ------ | ---- | ---- |
+| 400 | `invalid_request` | Body shape is wrong |
+| 404 | `unknown_version` | `targetVersion` is not in history |
+| 404 | `session_not_found` | The session has no versions |
+| 409 | `already_current` | `targetVersion` is already current |
+| 409 | `version_conflict` | `expectedVersion` is stale |
+
+Rollback is not a new version. After rolling back to `v1` from `v2`, the history holds only `v1`
+and `v2` cannot be restored; apply a diff again to move forward.
+
+## History in the UI
+
+The version chip in the bottom bar reads `vN live`. Click it to open the version history sheet.
+The sheet lists every version newest first, with a **Roll back** button on each version that is
+not current. Rolling back calls `POST /api/graph/rollback` with the row's version and discards
+every newer version.
+
+If the rollback would delete records, the sheet does not roll back yet. It shows a warning with
+the count and entity names first:
+
+```
+Rolling back to v1 discards newer versions and removes 2 work_order records.        [Keep] [Roll back]
+```
+
+**Roll back** confirms and calls the endpoint; **Keep** closes the warning. If no records would be
+lost, the rollback runs straight away. After an activation, the result drawer also shows a
+`vN is live` banner with a **Roll back to vN-1** button; if records would be deleted it opens the
+history sheet with the same warning instead of rolling back.

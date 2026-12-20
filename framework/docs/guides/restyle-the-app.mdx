@@ -1,0 +1,141 @@
+---
+title: Restyle the app
+description: Change colours, density, corners, sidebar items and panel highlights with one diff, and fix contrast or surface errors.
+order: 15
+---
+
+Start a session:
+
+```bash
+curl -s http://localhost:3000/api/session -c cookies.txt >/dev/null
+```
+
+## Goal
+
+Give the app a different look and sidebar without touching code.
+
+## What you type
+
+```
+Switch to control-room mode: amber accent, compact density, tighter corners, a Trends nav entry, and highlight the active alarms panel.
+```
+
+## What Runes produces
+
+Preset `shell-restyle`:
+
+```json
+{
+  "summary": "Control-room mode: amber accent, compact density, Trends nav item, highlighted alarms",
+  "ops": [
+    {
+      "op": "update_theme",
+      "changes": {
+        "accent": "#a64b07",
+        "background": "#ebebe8",
+        "border": "#d9d8d3",
+        "density": "compact",
+        "radius": "sm"
+      }
+    },
+    {
+      "op": "update_navigation",
+      "addItems": [{ "id": "trends", "label": "Trends", "icon": "activity", "targetType": "dashboard" }]
+    },
+    {
+      "op": "update_surface",
+      "targetRuneId": "block_active_alarms",
+      "changes": { "emphasis": "highlight", "accent": "#a64b07" }
+    },
+    {
+      "op": "update_surface",
+      "targetRuneId": "shell_header",
+      "changes": { "label": "Control room" }
+    }
+  ]
+}
+```
+
+`verify()` returns `ok: true`, with `theme`, `navigation` and `surfaces` passed.
+
+What the pieces mean:
+
+- `update_theme` is a partial patch. Omitted keys keep their current values. Ten colours,
+  `radius` (`none`, `sm`, `md`, `lg`) and `density` (`compact`, `comfortable`).
+- `update_navigation` changes `brandTitle`, `sidebarVisible`, `sidebarPosition` (`left`, `right`,
+  `collapsed`) and items. Icon names: `activity`, `bell`, `box`, `clipboard`, `cpu`, `dashboard`,
+  `factory`, `gauge`, `thermometer`, `wrench`.
+- `update_surface` styles a registered rune id: `shell_header`, `shell_sidebar`, `nav_<id>`,
+  `block_<id>` or `action_<id>`. Style keys: `label`, `accent`, `background`, `hidden`, `emphasis`
+  (`normal`, `highlight`, `muted`). Overrides merge.
+
+A dark theme patch that passes contrast:
+
+```json
+{
+  "op": "update_theme",
+  "changes": {
+    "background": "#0b0b0d",
+    "surface": "#15151a",
+    "surfaceAlt": "#1c1c22",
+    "border": "#2a2a32",
+    "text": "#f5f5f5",
+    "textMuted": "#a1a1aa",
+    "accent": "#7c9cff",
+    "danger": "#ff7b82",
+    "warning": "#f0b45a",
+    "success": "#5fd39a"
+  }
+}
+```
+
+## What you see
+
+- The page becomes warmer and tighter: compact density (72px rows, 8px gaps, 12px padding), small
+  corners, amber accent.
+- The Active alarms panel gets an amber glow.
+- The header tooltip reads "Control room".
+- A Trends item appears in the sidebar.
+- With a dark background, the app also switches `color-scheme` to dark.
+- Status colours are not contrast-checked, so pick readable values for `accent`, `danger`,
+  `warning` and `success`.
+
+## If it fails
+
+Setting `text` to `#c8c8cc` on the default light theme returns two errors:
+
+```json
+{
+  "ok": false,
+  "errors": [
+    {
+      "check": "theme",
+      "code": "contrast_too_low",
+      "message": "Theme text on background has contrast 1.49:1, below 4.5:1",
+      "path": "ops[0].changes",
+      "opIndex": 0
+    },
+    {
+      "check": "theme",
+      "code": "contrast_too_low",
+      "message": "Theme text on surface has contrast 1.67:1, below 4.5:1",
+      "path": "ops[0].changes",
+      "opIndex": 0
+    }
+  ]
+}
+```
+
+Fix: change `text` or `textMuted` in the same `update_theme` patch. The merged theme is checked
+after the patch, so changing both together works. Required ratios: `text` on `background` and
+`surface` at least 4.5:1; `textMuted` on `background` and `surface` at least 3:1.
+
+Other real failures:
+
+- `surface_not_registered` when `targetRuneId` is not a registered id, for example
+  `block_alarms` instead of `block_active_alarms`. Fix: copy an id from the `surfaces registered:`
+  line in the snapshot.
+- `nav_entity_unknown` when a nav item targets an entity that is not in the graph. Fix: add the
+  entity first or fix `entityId`.
+- `nav_badge_status_orphan` when `badgeStatus` is set without `badgeEntityId`. Fix: add the badge
+  entity or remove the status.

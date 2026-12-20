@@ -1,0 +1,259 @@
+---
+title: Trace one request from prompt to version
+description: Follow the Work Orders request through the browser, the model snapshot, verify(), apply and rollback, with the real payloads.
+order: 18
+---
+
+Start a session:
+
+```bash
+curl -s http://localhost:3000/api/session -c cookies.txt >/dev/null
+```
+
+## Goal
+
+See every step a request goes through: what the browser sends, what the model receives, what
+`verify()` returns, what apply writes, and how rollback works.
+
+## What you type
+
+In the bar at the bottom of the screen, on the seeded `v1` app:
+
+```
+Add a Work Orders module linked to alarms, require a root cause before a work order can be closed, put it on the dashboard and in the side navigation.
+```
+
+## What Runes produces
+
+### 1. The browser sends the live screen
+
+Before calling the model, the browser scans every `[data-rune-id]` node and sends up to 80 of them
+with their screen rectangle. Two of the 20 nodes, trimmed:
+
+```json
+[
+  {
+    "runeId": "shell_header",
+    "kind": "shell",
+    "parentRuneId": null,
+    "label": "PPlant OpsOverviewOfflineInspectReset demo",
+    "rect": { "x": 0, "y": 0, "w": 1440, "h": 56 },
+    "visible": true
+  },
+  {
+    "runeId": "block_active_alarms",
+    "kind": "block",
+    "parentRuneId": null,
+    "label": "Active alarms2 open of 3SeverityAlarmValue / lim",
+    "rect": { "x": 832, "y": 409, "w": 579, "h": 408 },
+    "visible": true
+  }
+]
+```
+
+The request body to `POST /api/compile`:
+
+```json
+{
+  "prompt": "Add a Work Orders module linked to alarms, require a root cause before a work order can be closed, put it on the dashboard and in the side navigation.",
+  "expectedVersion": 1,
+  "domSnapshot": []
+}
+```
+
+The bar sends the full tree in `domSnapshot`; the body above shows the shape with the tree left
+out.
+
+### 2. The server builds the snapshot
+
+`inspect(graph, metrics)` turns the graph into compact text. This is the real output for the
+seeded `v1` graph:
+
+```
+graph plant_ops v1 "Industrial Plant Ops" domain=industrial_plant
+entities:
+- asset "Asset": name:string!, kind:enum(turbine|compressor|heat_exchanger)!, area:string, status:enum(running|degraded|stopped)!="running", load_pct:number=80
+- alarm "Alarm": title:string!, asset_id:reference!, severity:enum(info|warning|critical)!, metric_key:string!, value:number!, threshold:number!, status:enum(open|acknowledged|closed)!="open", raised_at:datetime!, note:string
+relations:
+- alarm_asset: alarm.asset_id -> asset many_to_one
+actions:
+- acknowledge_alarm alarm transition status="acknowledged" | forbid_when(current.status="closed")
+- close_alarm alarm transition status="closed" | forbid_when(current.status="closed"), require_non_empty(note)
+- adjust_load asset update | forbid_when(current.status="stopped"), numeric_compare(load_pct gte 0), numeric_compare(load_pct lte 100)
+dashboard grid=12:
+- temperature_trend timeseries "Temperature" metric=temperature at 0,0 6x4 {unit="°C" threshold=580}
+- vibration_trend timeseries "Vibration" metric=vibration at 6,0 6x4 {unit="mm/s" threshold=6.5}
+- open_alarms_kpi kpi "Open alarms" entity=alarm at 0,4 3x2 {aggregate="count" where={"status":"open"}}
+- pressure_kpi kpi "Pressure" metric=pressure at 3,4 3x2 {aggregate="latest" unit="bar"}
+- active_alarms alarm_table "Active alarms" entity=alarm at 6,4 6x5
+- asset_fleet entity_table "Assets" entity=asset at 0,6 6x3
+canvas 12 cols, next_free_y=9
+  y0-8 ############
+theme: bg=#f2f2f3 surface=#ffffff surfaceAlt=#f7f7f8 border=#e3e3e7 text=#0b0b0d muted=#5d5d66 accent=#2552d0 danger=#c0262d warning=#9a5800 success=#18794a radius=md density=comfortable
+navigation: brand="Plant Ops" sidebar=left visible=true
+- nav_overview "Overview" icon=gauge -> dashboard
+- nav_assets "Assets" icon=box -> entity:asset
+- nav_alarms "Alarms" icon=bell -> entity:alarm badge=alarm:open
+surfaces registered: shell_sidebar shell_header nav_overview nav_assets nav_alarms block_temperature_trend block_vibration_trend block_open_alarms_kpi block_pressure_kpi block_active_alarms block_asset_fleet action_acknowledge_alarm action_close_alarm action_adjust_load
+  overrides: none
+metrics: pressure, temperature, vibration
+```
+
+The server appends live telemetry:
+
+```
+metrics_live:
+- pressure: latest=41.8 bar on Turbine-T1, 3 assets, shown in pressure_kpi
+- temperature: latest=610.1 °C on Turbine-T1 (threshold 580 -> BREACH), 3 assets, shown in temperature_trend
+- vibration: latest=6.9 mm/s on Compressor-C2 (threshold 6.5 -> BREACH), 3 assets, shown in vibration_trend
+```
+
+The user message is one JSON object:
+
+```json
+{
+  "graph": "<the snapshot above + metrics_live>",
+  "active_context": {
+    "selected_rune_id": null,
+    "selected_record_id": null,
+    "selected_entity_id": null,
+    "active_view": "dashboard"
+  },
+  "live_dom_tree": "<LIVE DOM TREE ... text>",
+  "request": "Add a Work Orders module linked to alarms, require a root cause before a work order can be closed, put it on the dashboard and in the side navigation."
+}
+```
+
+### 3. The model returns one diff
+
+Runes-1 replies with a single JSON object: the 8-op Work Orders diff in
+[Add a new module](add-a-module.mdx). No markdown, no code fences.
+
+### 4. verify() checks the diff
+
+The server runs `verify()` on the current graph and the diff. It does not call a model and does
+not change anything. The result:
+
+```json
+{
+  "ok": true,
+  "checks": [
+    { "name": "schema", "status": "passed" },
+    { "name": "unique_ids", "status": "passed" },
+    { "name": "referential_integrity", "status": "passed" },
+    { "name": "field_types", "status": "passed" },
+    { "name": "guard_fields", "status": "passed" },
+    { "name": "theme", "status": "passed" },
+    { "name": "navigation", "status": "passed" },
+    { "name": "surfaces", "status": "passed" },
+    { "name": "layout", "status": "passed" },
+    { "name": "no_data_loss", "status": "passed" },
+    { "name": "reversible", "status": "passed" }
+  ],
+  "errors": [],
+  "warnings": []
+}
+```
+
+If a check failed, the diff would not be applied. For example, moving a block onto another block
+returns `ok: false` with an error whose `check` is `layout` and `code` is `block_overlap`. See
+[Verify](../core-concepts/verify.mdx).
+
+### 5. Apply writes version 2
+
+You click **Activate as v2**, or send the diff over HTTP:
+
+```bash
+curl -s -X POST http://localhost:3000/api/graph/apply \
+  -H 'content-type: application/json' \
+  -b cookies.txt \
+  -d '{"diff": <the diff above>, "expectedVersion": 1}'
+```
+
+Inside one SQLite transaction the server:
+
+1. Appends version 2 with the new graph.
+2. Backfills any new field defaults into existing records (this diff adds no fields to existing
+   entities).
+3. Deletes records of entities that no longer exist (none here).
+
+The response starts with:
+
+```json
+{
+  "graph": {
+    "id": "plant_ops",
+    "version": 2,
+    "name": "Industrial Plant Ops"
+  },
+  "verification": { "ok": true }
+}
+```
+
+The full response graph contains the new `work_order` entity, the `work_order_alarm` relation, the
+two new actions, the two new blocks and the new nav item.
+
+### 6. Rollback
+
+Clicking **Roll back to v1** in the activation banner, or **Roll back** next to `v1` in the
+history sheet, sends:
+
+```json
+{ "targetVersion": 1, "expectedVersion": 2 }
+```
+
+The server restores the `v1` graph as the current version and deletes `v2` from the history, so
+the Work Orders module disappears and any `work_order` records are deleted. The response:
+
+```json
+{
+  "graph": { "id": "plant_ops", "version": 1 },
+  "targetVersion": 1,
+  "newVersion": 1
+}
+```
+
+Rollback is not a new version. After rolling back to `v1`, the history holds only `v1`; apply a
+diff again to create a new `v2`.
+
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 760 180" width="760" role="img" aria-label="Versions flow: apply diff creates v2 from v1, rollback to v1 restores v1 and deletes v2" style="max-width:100%;height:auto">
+<defs>
+<marker id="ver-green" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M1 1 9 5 1 9Z" fill="#14532D"/></marker>
+</defs>
+<rect x="0" y="0" width="760" height="180" rx="12" fill="#F1F2EF"/>
+<rect x="90" y="30" width="180" height="76" rx="12" fill="#FFFFFF" stroke="#14532D" stroke-width="1.2"/>
+<text x="106" y="56" font-family="'Geist Mono', ui-monospace, monospace" font-size="14" fill="#0B0F0D">v1 live</text>
+<text x="106" y="78" font-family="Geist, system-ui, sans-serif" font-size="11" fill="#5A625C">seed graph</text>
+<rect x="490" y="30" width="180" height="76" rx="12" fill="#FFFFFF" stroke="#DCE0DA" stroke-width="1"/>
+<text x="506" y="56" font-family="'Geist Mono', ui-monospace, monospace" font-size="14" fill="#0B0F0D">v2</text>
+<text x="506" y="78" font-family="Geist, system-ui, sans-serif" font-size="11" fill="#5A625C">Work Orders module</text>
+<path d="M274 68 H486" fill="none" stroke="#14532D" stroke-width="1.8" marker-end="url(#ver-green)"/>
+<text x="380" y="58" font-family="Geist, system-ui, sans-serif" font-size="11" fill="#5A625C" text-anchor="middle">apply diff</text>
+<path d="M490 126 H274" fill="none" stroke="#14532D" stroke-width="1.8" marker-end="url(#ver-green)"/>
+<text x="380" y="118" font-family="Geist, system-ui, sans-serif" font-size="11" fill="#5A625C" text-anchor="middle">roll back to v1</text>
+<text x="380" y="158" font-family="Geist, system-ui, sans-serif" font-size="11" fill="#5A625C" text-anchor="middle">rollback restores the target and deletes newer versions from the history</text>
+</svg>
+
+## What you see
+
+- The dashboard grows a **Work orders** table at `y: 9` and an **Open a work order** form at
+  `y: 13`.
+- The sidebar gets a **Work Orders** entry with a wrench icon and a badge counting open work
+  orders.
+- The version chip in the bar reads `v2 live`. Open it to see `v1` and `v2` in the history
+  sheet.
+- Any half-written form on the page keeps its values. A notice flashes `v2 active · draft
+  preserved`.
+- Opening a work order works. Closing it without a root cause returns `422 guard_violation`, and
+  the message "Root cause is required to close a work order" appears next to the field.
+
+## If it fails
+
+- `verify()` returns `ok: false`: the graph and records do not change. Read the `errors` list:
+  each entry has `check`, `code`, `message`, and `path` (plus `opIndex` for op errors). Fix the
+  diff and send it again.
+- `409 version_conflict`: another change moved the graph first. Reload the session or resend with
+  the current `expectedVersion`.
+- `422 invalid_model_output`: the model reply was not JSON with `summary` and `ops`. Try again or
+  run the matching preset.
+- `504 model_timeout`: the model did not answer within 25 seconds. Try a shorter request.

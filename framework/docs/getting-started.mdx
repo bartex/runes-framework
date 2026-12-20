@@ -1,0 +1,205 @@
+---
+title: Quickstart
+description: Start a project with Runes from source, replace the seed with your own app, and try one change in five minutes.
+order: 3
+---
+
+Runes is not on npm yet. Start from the framework source in this repo.
+
+## 1. Start your own project
+
+```bash
+git clone <this repo>
+cd runes/framework
+npm install
+npm run dev
+```
+
+Open `http://localhost:3000`. You get the seeded Industrial Plant Ops app at `v1`. No model key
+is set, so the connection says **Offline** and the four demo presets run.
+
+Now replace the seed with your app:
+
+1. **Write your graph.** The seed is `src/lib/presets/industrial-plant.ts`: a plain
+   `AppGraphSchema.parse({...})` with `entities`, `relations`, `actions`, `dashboardBlocks`,
+   `theme` and `navigation`, plus `buildSeed(now)` for the starting records and telemetry. Edit it
+   in place, or copy it to a new preset file and change the export.
+2. **Point the server at it.** Three server files hold `const ACTIVE_PRESET = industrialPlantPreset`:
+   `src/lib/server/runtime-service.ts`, `src/lib/server/compile-service.ts` and
+   `src/lib/server/ingest-service.ts`. Swap the import and constant in all three. Details in
+   [Use Runes in Next.js](getting-started/nextjs.mdx).
+3. **Edit or empty the demo presets.** The four demo presets live in `src/lib/compile/presets.ts`
+   (`COMPILE_PRESETS`). They hardcode Industrial Plant block and entity ids, and 3 of the 4 have
+   `requiresEntities: []`, so after you swap the seed graph the Ideas popover still offers them
+   and they fail `verify()`. When you change the seed, either rewrite the presets for your graph
+   or set `requiresEntities` to the entities your graph needs, or set `COMPILE_PRESETS` to `[]`
+   to remove the Ideas entries. The demo diffs in
+   `src/lib/presets/industrial-plant-diffs.ts` are used by tests only.
+4. **Keep** the engine (`src/lib/runes/*`), the server services (`src/lib/server/*`), the routes
+   (`src/app/api/*`) and the shell components (`src/components/runes/*`). **Replace** the preset
+   file and the demo compile presets. **Delete** the old preset file only after nothing imports it.
+
+Then load your own data and connect a model:
+
+5. **Load data.** Send records and telemetry to `POST /api/ingest` (limits: 200 records, 2000
+   telemetry points, 256 KB body per call):
+
+```bash
+curl -s -X POST http://localhost:3000/api/ingest \
+  -H 'content-type: application/json' -b cookies.txt \
+  -d '{
+    "records": [{ "id": "asset-t9", "entityId": "asset", "data": { "name": "Cooling pump P9", "kind": "compressor", "status": "degraded" } }],
+    "telemetry": [{ "assetId": "asset-t9", "metricKey": "vibration", "ts": "2026-12-16T12:00:00.000Z", "value": 7.2 }]
+  }' | jq -c .
+```
+
+   Reload the page to see the rows. `cookies.txt` comes from `GET /api/session`; see
+   [Try it over HTTP](#try-it-over-http).
+6. **Connect a model.** Restart `npm run dev` after one of:
+   - Hosted provider: put `FIREWORKS_API_KEY` in `framework/.env` (or the environment). See
+     `framework/.env.example` for the variable names.
+   - Self-hosted: serve Runes-1 30B (`bartdarebel/runes-1-30b`) on vLLM with `--quantization fp8`
+     or point `RUNES_MODEL_BASE_URL` at your local vLLM, SGLang or other OpenAI-compatible
+     server. No key needed.
+   - Voice input (optional): set `RUNES_STT_BASE_URL` to a transcription endpoint. Off when unset.
+
+   See [Hosting](hosting.mdx).
+
+## 2. Try the demo
+
+The bundled seed is a working app you can change right away:
+
+1. Click the request field in the bar at the bottom. Pick the idea **Hero Flow: Work Orders +
+   root_cause Guard**.
+2. Press Enter or click **Run**. The result drawer opens on **Activate**.
+3. Click **Activate as v2**. A Work orders table, a form and a sidebar entry appear.
+4. Open a work order and close it with no root cause. The server answers `422` with "Root cause
+   is required to close a work order".
+5. Click **Roll back to v1** in the green banner. The app returns to `v1` and `v2` is discarded.
+6. Click **Reset demo** in the header to start fresh at `v1`.
+
+## 3. Try it over HTTP
+
+Open a session and keep the cookie:
+
+```bash
+curl -s http://localhost:3000/api/session -c cookies.txt | jq '.graph.version'
+```
+
+Prints `1`. Write the Work Orders diff to `work-orders.json`:
+
+```bash
+cat > work-orders.json <<'JSON'
+{
+  "summary": "Work Orders linked to alarms with a root cause guard, table, form and navigation entry",
+  "ops": [
+    {
+      "op": "add_entity",
+      "entity": {
+        "id": "work_order",
+        "label": "Work Order",
+        "fields": [
+          { "id": "title", "label": "Title", "type": "string", "required": true },
+          { "id": "alarm_id", "label": "Alarm", "type": "reference", "required": true },
+          { "id": "status", "label": "Status", "type": "enum", "required": true, "defaultValue": "open", "enumValues": ["open", "in_progress", "closed"] },
+          { "id": "root_cause", "label": "Root cause", "type": "string", "required": false },
+          { "id": "moc_status", "label": "MOC status", "type": "enum", "required": false, "defaultValue": "none", "enumValues": ["none", "requested", "approved"] }
+        ]
+      }
+    },
+    {
+      "op": "add_relation",
+      "relation": {
+        "id": "work_order_alarm",
+        "fromEntity": "work_order",
+        "fromField": "alarm_id",
+        "toEntity": "alarm",
+        "cardinality": "many_to_one",
+        "label": "resolves"
+      }
+    },
+    {
+      "op": "add_action",
+      "action": { "id": "open_work_order", "entityId": "work_order", "label": "Open work order", "mutationType": "create", "guards": [] }
+    },
+    {
+      "op": "add_action",
+      "action": {
+        "id": "close_work_order",
+        "entityId": "work_order",
+        "label": "Close work order",
+        "mutationType": "transition",
+        "targetField": "status",
+        "targetValue": "closed",
+        "guards": [{ "type": "forbid_when", "field": "status", "equals": "closed", "errorMessage": "This work order is already closed" }]
+      }
+    },
+    {
+      "op": "add_guard",
+      "actionId": "close_work_order",
+      "guard": { "type": "require_non_empty", "field": "root_cause", "errorMessage": "Root cause is required to close a work order" }
+    },
+    {
+      "op": "add_dashboard_block",
+      "block": { "id": "work_orders_table", "type": "entity_table", "title": "Work orders", "entityId": "work_order", "position": { "x": 0, "y": 9, "w": 12, "h": 4 }, "config": {} }
+    },
+    {
+      "op": "add_dashboard_block",
+      "block": { "id": "open_work_order_form", "type": "action_form", "title": "Open a work order", "entityId": "work_order", "position": { "x": 0, "y": 13, "w": 6, "h": 4 }, "config": { "actionId": "open_work_order" } }
+    },
+    {
+      "op": "update_navigation",
+      "addItems": [
+        { "id": "work_orders", "label": "Work Orders", "icon": "wrench", "targetType": "entity", "entityId": "work_order", "badgeEntityId": "work_order", "badgeStatus": "open" }
+      ]
+    }
+  ]
+}
+JSON
+```
+
+Verify, then apply:
+
+```bash
+jq -c '{diff: ., expectedVersion: 1}' work-orders.json > body.json
+curl -s -X POST http://localhost:3000/api/graph/verify \
+  -H 'content-type: application/json' -b cookies.txt -d @body.json | jq '.verification.ok'
+curl -s -X POST http://localhost:3000/api/graph/apply \
+  -H 'content-type: application/json' -b cookies.txt -d @body.json | jq '.graph.version'
+```
+
+Prints `true`, then `2`.
+
+## Environment variables
+
+All names and defaults are in `framework/.env.example`.
+
+| Variable | Default | When it applies |
+| -------- | ------- | --------------- |
+| `FIREWORKS_API_KEY` | unset | Provider API key for the hosted provider. Read only when `RUNES_MODEL_BASE_URL` is the default hosted endpoint over `https`. Never sent to a self-hosted endpoint |
+| `RUNES_MODEL_API_KEY` | unset | Optional key for a self-hosted endpoint (sent as `Authorization: Bearer`), or a fallback key for the hosted provider |
+| `RUNES_MODEL_BASE_URL` | the hosted provider default (see `framework/.env.example`) | Model endpoint. Any other URL is treated as self-hosted, with no key required |
+| `RUNES_SLM_MODEL` | the Runes-1 default model id (see `framework/.env.example`) | Model id for the `slm` slot (default slot for compile), for example `runes-1-30b` on vLLM |
+| `RUNES_BASE_MODEL` | the base model default (see `framework/.env.example`) | Model id for the `base` slot when a compile request sets `modelSlot: "base"` |
+| `RUNES_FRONTIER_MODEL` | the frontier model default (see `framework/.env.example`) | Model id for the `frontier` slot when a compile request sets `modelSlot: "frontier"` |
+| `RUNES_DB_PATH` | `data/runes.sqlite` | SQLite file, relative to the server working directory. Use `:memory:` for a throwaway DB |
+| `RUNES_STT_BASE_URL` | unset (voice STT off) | Optional transcription endpoint for voice input; the base address is the origin, without `/v1`, and the client appends `/v1/audio/transcriptions`. Runs `Systran/faster-whisper-small.en` in English only. `RUNES_MODEL_API_KEY` is sent as the bearer token if set; `FIREWORKS_API_KEY` never is |
+
+Empty values count as unset. In production set these in the process environment; see
+[Deploying](deploying.mdx).
+
+## Scripts
+
+| Command                | What it does                    |
+| ---------------------- | ------------------------------- |
+| `npm run dev`          | Dev server on port 3000         |
+| `npm run build`        | Production build                |
+| `npm run start`        | Serve the production build      |
+| `npm test`             | Run the Vitest suite            |
+| `npm run typecheck`    | TypeScript check                |
+| `npm run lint`         | ESLint                          |
+| `npm run format`       | Prettier write                  |
+| `npm run verify:cli`   | Run the verifier on stdin, no server or DB |
+
+Next: [The Runes panel](getting-started/panel.mdx), [Connect your data](core-concepts/data-sources.mdx),
+[Use Runes in Next.js](getting-started/nextjs.mdx).

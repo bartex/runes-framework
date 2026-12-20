@@ -1,0 +1,113 @@
+---
+title: Keep half-typed forms when the app changes
+description: A half-filled form survives a graph change. See what is kept, what is pruned, and what clears drafts.
+order: 16
+---
+
+Start a session:
+
+```bash
+curl -s http://localhost:3000/api/session -c cookies.txt >/dev/null
+```
+
+## Goal
+
+Change the app while someone is in the middle of typing, without wiping their form.
+
+## What you type
+
+While the Work order form has `Title: Check exhaust temperature` and `Alarm: alarm-0001` typed in,
+you type:
+
+```
+Switch to compact density.
+```
+
+## What Runes produces
+
+A theme-only diff:
+
+```json
+{
+  "summary": "Use compact density",
+  "ops": [
+    { "op": "update_theme", "changes": { "density": "compact" } }
+  ]
+}
+```
+
+`verify()` returns `ok: true`. The graph becomes `v3`.
+
+## What you see
+
+- The theme changes to compact density.
+- The half-filled form still shows the same title and alarm.
+- The header flashes `v3 active · draft preserved` for 6 seconds.
+- Submitting sends the kept values and creates the work order.
+
+Why it works: drafts live in the browser, in the app shell above the renderer, keyed
+`block_<blockId>` for action form blocks and `<actionId>:<recordId>` for row action dialogs.
+They are not stored on the server. A new version replaces the graph and the records, but the
+shell and its draft state stay mounted.
+
+Example draft state:
+
+```json
+{
+  "block_open_work_order_form": {
+    "entityId": "work_order",
+    "values": { "title": "Check exhaust temperature", "alarm_id": "alarm-0001" }
+  }
+}
+```
+
+Every render passes drafts through `pruneDrafts(rawDrafts, graph)`:
+
+- Entity removed from the graph: the whole draft is dropped.
+- Entity still exists: only values for fields that still exist are kept.
+- Everything else is kept, including theme changes, moving or resizing the block, removing and
+  re-adding a block with the same id, and rollbacks that still contain the entity and fields.
+
+What clears drafts:
+
+- Submitting the form successfully.
+- **Reset demo** in the header, or **More -> Reset demo data**.
+- Removing the entity or a field through a graph change (pruning).
+- Reloading the page.
+
+Keep block ids, entity ids and field ids stable if you refactor the UI. Pruning matches ids, not
+labels.
+
+## If it fails
+
+If the change itself is rejected by `verify()`, the graph does not change and the draft is
+untouched. For example, a theme patch that sets `text` to `#c8c8cc` returns:
+
+```json
+{
+  "ok": false,
+  "errors": [
+    {
+      "check": "theme",
+      "code": "contrast_too_low",
+      "message": "Theme text on background has contrast 1.49:1, below 4.5:1",
+      "path": "ops[0].changes",
+      "opIndex": 0
+    },
+    {
+      "check": "theme",
+      "code": "contrast_too_low",
+      "message": "Theme text on surface has contrast 1.67:1, below 4.5:1",
+      "path": "ops[0].changes",
+      "opIndex": 0
+    }
+  ]
+}
+```
+
+Fix: correct `text` or `textMuted` and send the diff again.
+
+The other way a draft disappears is a rollback that removes its entity. Rolling back from `v2`
+(Work Orders) to `v1` discards `v2` and removes `work_order` records, so the next render prunes
+the draft. The version history sheet warns before that rollback when records would be deleted.
+Reloading the page also clears all drafts, because they live only in browser memory.

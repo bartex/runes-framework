@@ -1,0 +1,130 @@
+---
+title: verify-cli
+description: Run the deterministic verifier on stdin, one diff or a batch, with JSON output and exit codes.
+order: 21
+---
+
+Run the same `verify()` and `apply()` as the server, with no database, no session and no network.
+
+Here is one call:
+
+```bash
+echo '{"graph": {"id":"plant_ops","version":1,"name":"Plant Ops","domain":"industrial_plant","entities":[{"id":"alarm","label":"Alarm","fields":[{"id":"title","label":"Title","type":"string","required":true}]}],"theme":{"background":"#f2f2f3","surface":"#ffffff","surfaceAlt":"#f7f7f8","border":"#e3e3e7","text":"#0b0b0d","textMuted":"#5d5d66","accent":"#2552d0","danger":"#c0262d","warning":"#9a5800","success":"#18794a","radius":"md","density":"comfortable"},"navigation":{"brandTitle":"Plant Ops","sidebarVisible":true,"sidebarPosition":"left","items":[]}}, "diff": {"summary":"Add an owner field","ops":[{"op":"add_field","entityId":"alarm","field":{"id":"owner","label":"Owner","type":"string"}}]}}' \
+  | npm run --silent verify:cli | jq '{ok, version: .applied.version}'
+```
+
+Output:
+
+```json
+{ "ok": true, "version": 2 }
+```
+
+`--silent` keeps npm's own lines out of stdout.
+
+## Input
+
+Single diff:
+
+```json
+{
+  "graph": { "...": "a full AppGraph" },
+  "diff": { "summary": "...", "ops": [] },
+  "records": [],
+  "metrics": ["temperature", "vibration", "pressure"]
+}
+```
+
+| Key | Required | Notes |
+| --- | -------- | ----- |
+| `graph` | yes | Must parse as `AppGraphSchema` |
+| `diff` | yes | Schema errors appear in `verification` |
+| `records` | no | Array of `{ id, entityId, data }`. Defaults to `[]` |
+| `metrics` | no | Array of metric keys. Omit to skip metric checks |
+
+Batch: a JSON array of single-diff objects. Each item is checked on its own and the output is an
+array in input order.
+
+## Output
+
+Single input returns one result:
+
+```json
+{
+  "ok": true,
+  "verification": {
+    "ok": true,
+    "checks": [{ "name": "schema", "status": "passed" }],
+    "errors": [],
+    "warnings": []
+  },
+  "applied": { "version": 2, "graph": { "...": "new graph at version 2" } }
+}
+```
+
+A failed result, for a diff that moves `pressure_kpi` onto `open_alarms_kpi`:
+
+```json
+{
+  "ok": false,
+  "verification": {
+    "ok": false,
+    "checks": [
+      { "name": "schema", "status": "passed" },
+      { "name": "unique_ids", "status": "passed" },
+      { "name": "referential_integrity", "status": "passed" },
+      { "name": "field_types", "status": "passed" },
+      { "name": "guard_fields", "status": "passed" },
+      { "name": "theme", "status": "passed" },
+      { "name": "navigation", "status": "passed" },
+      { "name": "surfaces", "status": "passed" },
+      { "name": "layout", "status": "failed" },
+      { "name": "no_data_loss", "status": "passed" },
+      { "name": "reversible", "status": "passed" }
+    ],
+    "errors": [
+      {
+        "check": "layout",
+        "code": "block_overlap",
+        "message": "Block \"pressure_kpi\" overlaps block \"open_alarms_kpi\"",
+        "path": "dashboardBlocks[3]"
+      }
+    ],
+    "warnings": []
+  },
+  "error": { "code": "verify_failed", "message": "diff rejected" }
+}
+```
+
+Layout errors report the block's index in `dashboardBlocks` and have no `opIndex`.
+
+Error codes:
+
+| Code | Meaning |
+| ---- | ------- |
+| `invalid_json` | Stdin is not JSON. `verification` is `null` |
+| `invalid_input` | Input is not an object |
+| `invalid_graph` | `graph` fails `AppGraphSchema`; message lists the issues |
+| `invalid_records` | `records` is not an array of `{ id, entityId, data }` |
+| `invalid_metrics` | `metrics` is not an array of strings |
+| `verify_failed` | `verify()` rejected the diff |
+| `apply_failed` | Verified but `apply()` could not build a graph |
+
+## Exit codes
+
+| Code | Meaning |
+| ---- | ------- |
+| 0 | Every result has `ok: true` |
+| 1 | At least one result has `ok: false` |
+| 2 | Stdin is not JSON, or the CLI crashed |
+
+For a batch, exit code is 0 only when every item passes.
+
+## Use it from a file
+
+```bash
+jq -n --slurpfile graph graph.json --slurpfile diff diff.json \
+  '{graph: $graph[0], diff: $diff[0], metrics: ["temperature","vibration","pressure"]}' \
+  | npm run --silent verify:cli
+```
+
+The result goes to stdout. Startup failures print `verify-cli failed: ...` to stderr.

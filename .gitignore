@@ -32,3 +32,7 @@ __pycache__/
 model/.cache/
 model/weights/
 model/dataset/out/
+
+# Working design rounds and local lockfile (not part of the public repo)
+brandbook/
+model/uv.lock

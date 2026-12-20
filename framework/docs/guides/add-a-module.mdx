@@ -1,0 +1,219 @@
+---
+title: Add a new module from one sentence
+description: Build Work Orders linked to alarms, with a table, a form, a sidebar entry and a root cause guard.
+order: 12
+---
+
+Start a session:
+
+```bash
+curl -s http://localhost:3000/api/session -c cookies.txt >/dev/null
+```
+
+## Goal
+
+Add a Work Orders module linked to alarms, with a table, a form, a sidebar entry and a rule that
+blocks closing a work order without a root cause.
+
+## What you type
+
+```
+Add a Work Orders module linked to alarms, require a root cause before a work order can be closed, put it on the dashboard and in the side navigation.
+```
+
+In the offline demo, click the request field in the bar and pick the idea **Hero Flow: Work
+Orders + root_cause Guard**, then press Enter. With a live model connected, type the sentence and
+press Enter.
+
+## What Runes produces
+
+One 8-op diff:
+
+```json
+{
+  "summary": "Work Orders linked to alarms with a root cause guard, table, form and navigation entry",
+  "ops": [
+    {
+      "op": "add_entity",
+      "entity": {
+        "id": "work_order",
+        "label": "Work Order",
+        "fields": [
+          { "id": "title", "label": "Title", "type": "string", "required": true },
+          { "id": "alarm_id", "label": "Alarm", "type": "reference", "required": true },
+          {
+            "id": "status",
+            "label": "Status",
+            "type": "enum",
+            "required": true,
+            "defaultValue": "open",
+            "enumValues": ["open", "in_progress", "closed"]
+          },
+          { "id": "root_cause", "label": "Root cause", "type": "string", "required": false },
+          {
+            "id": "moc_status",
+            "label": "MOC status",
+            "type": "enum",
+            "required": false,
+            "defaultValue": "none",
+            "enumValues": ["none", "requested", "approved"]
+          }
+        ]
+      }
+    },
+    {
+      "op": "add_relation",
+      "relation": {
+        "id": "work_order_alarm",
+        "fromEntity": "work_order",
+        "fromField": "alarm_id",
+        "toEntity": "alarm",
+        "cardinality": "many_to_one",
+        "label": "resolves"
+      }
+    },
+    {
+      "op": "add_action",
+      "action": {
+        "id": "open_work_order",
+        "entityId": "work_order",
+        "label": "Open work order",
+        "mutationType": "create",
+        "guards": []
+      }
+    },
+    {
+      "op": "add_action",
+      "action": {
+        "id": "close_work_order",
+        "entityId": "work_order",
+        "label": "Close work order",
+        "mutationType": "transition",
+        "targetField": "status",
+        "targetValue": "closed",
+        "guards": [
+          {
+            "type": "forbid_when",
+            "field": "status",
+            "equals": "closed",
+            "errorMessage": "This work order is already closed"
+          }
+        ]
+      }
+    },
+    {
+      "op": "add_guard",
+      "actionId": "close_work_order",
+      "guard": {
+        "type": "require_non_empty",
+        "field": "root_cause",
+        "errorMessage": "Root cause is required to close a work order"
+      }
+    },
+    {
+      "op": "add_dashboard_block",
+      "block": {
+        "id": "work_orders_table",
+        "type": "entity_table",
+        "title": "Work orders",
+        "entityId": "work_order",
+        "position": { "x": 0, "y": 9, "w": 12, "h": 4 },
+        "config": {}
+      }
+    },
+    {
+      "op": "add_dashboard_block",
+      "block": {
+        "id": "open_work_order_form",
+        "type": "action_form",
+        "title": "Open a work order",
+        "entityId": "work_order",
+        "position": { "x": 0, "y": 13, "w": 6, "h": 4 },
+        "config": { "actionId": "open_work_order" }
+      }
+    },
+    {
+      "op": "update_navigation",
+      "addItems": [
+        {
+          "id": "work_orders",
+          "label": "Work Orders",
+          "icon": "wrench",
+          "targetType": "entity",
+          "entityId": "work_order",
+          "badgeEntityId": "work_order",
+          "badgeStatus": "open"
+        }
+      ]
+    }
+  ]
+}
+```
+
+`verify()` returns `ok: true`, all 11 checks `passed`, no errors or warnings.
+
+The ops run in order, so the entity comes before the relation and actions, and `close_work_order`
+comes before the guard that targets it.
+
+Save the diff as `work-orders.json`, then verify and apply it:
+
+```bash
+jq -c '{diff: ., expectedVersion: 1}' work-orders.json > body.json
+curl -s -X POST http://localhost:3000/api/graph/verify \
+  -H 'content-type: application/json' -b cookies.txt -d @body.json | jq '.verification.ok'
+curl -s -X POST http://localhost:3000/api/graph/apply \
+  -H 'content-type: application/json' -b cookies.txt -d @body.json | jq '.graph.version'
+```
+
+Prints `true`, then `2`.
+
+## What you see
+
+- A **Work orders** table at the bottom of the dashboard (`y: 9`).
+- An **Open a work order** form next to it (`y: 13`).
+- A **Work Orders** sidebar entry with a wrench icon and a badge counting open work orders.
+- The version chip in the bar reads `v2 live`. The history sheet lists `v1` and `v2`.
+- Opening a work order with a title and alarm `alarm-0001` creates a record with `status: "open"`.
+- Closing it with no root cause returns `422 guard_violation` and shows "Root cause is required to
+  close a work order" next to the field. Adding a root cause closes it.
+
+To create and close a work order over HTTP, see [Add a guard](add-a-guard.mdx). For the API
+shapes, see [Session and graph API](../api-reference/session-and-graph.mdx).
+
+## If it fails
+
+The most common failure is a block that overlaps an existing one. If the table is placed at
+`y: 8` instead of `y: 9`, `verify()` returns two errors:
+
+```json
+{
+  "ok": false,
+  "errors": [
+    {
+      "check": "layout",
+      "code": "block_overlap",
+      "message": "Block \"work_orders_table\" overlaps block \"active_alarms\"",
+      "path": "ops[5].block",
+      "opIndex": 5
+    },
+    {
+      "check": "layout",
+      "code": "block_overlap",
+      "message": "Block \"work_orders_table\" overlaps block \"asset_fleet\"",
+      "path": "ops[5].block",
+      "opIndex": 5
+    }
+  ]
+}
+```
+
+Fix: place new blocks at `y: 9` or lower (`next_free_y=9` in the snapshot canvas map).
+
+Other real failures for this diff:
+
+- `relation_from_entity_missing` if `add_relation` comes before `add_entity`. Fix: move the entity
+  op first.
+- `guard_action_missing` if `add_guard` comes before `close_work_order`. Fix: add the action
+  first.
+- `guard_field_not_text` if the root cause guard targets a `reference` or `number` field. Fix: use
+  a `string` field.

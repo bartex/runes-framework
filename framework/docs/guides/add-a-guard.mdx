@@ -1,0 +1,152 @@
+---
+title: Make a field required before closing
+description: Add a backend guard that blocks an action with a clear 422 message, and fix the common verify errors.
+order: 13
+---
+
+Start a session:
+
+```bash
+curl -s http://localhost:3000/api/session -c cookies.txt >/dev/null
+```
+
+## Goal
+
+Block an action until a field is filled, or until the record is in the right state, with a rule
+the server enforces on every write path.
+
+## What you type
+
+```
+A closed work order cannot be escalated to MOC.
+```
+
+Or, to require a note before acknowledging an alarm:
+
+```
+Require a note before acknowledging an alarm.
+```
+
+## What Runes produces
+
+The escalation guard:
+
+```json
+{
+  "summary": "Add an MOC escalation blocked for closed work orders",
+  "ops": [
+    {
+      "op": "add_action",
+      "action": {
+        "id": "escalate_moc",
+        "entityId": "work_order",
+        "label": "Escalate to MOC",
+        "mutationType": "transition",
+        "targetField": "moc_status",
+        "targetValue": "requested",
+        "guards": [
+          {
+            "type": "forbid_when",
+            "field": "status",
+            "equals": "closed",
+            "errorMessage": "A closed work order cannot be escalated to MOC"
+          }
+        ]
+      }
+    }
+  ]
+}
+```
+
+The note guard on an existing action:
+
+```json
+{
+  "summary": "Require a note before acknowledging an alarm",
+  "ops": [
+    {
+      "op": "add_guard",
+      "actionId": "acknowledge_alarm",
+      "guard": {
+        "type": "require_non_empty",
+        "field": "note",
+        "errorMessage": "Add a note before acknowledging"
+      }
+    }
+  ]
+}
+```
+
+`verify()` returns `ok: true` for both. The escalation example needs the `work_order` entity from
+[Add a new module](add-a-module.mdx).
+
+Save the escalation diff as `escalate-moc.json`, apply it, create a work order and escalate it:
+
+```bash
+jq -c '{diff: ., expectedVersion: 2}' escalate-moc.json > body.json
+curl -s -X POST http://localhost:3000/api/graph/verify \
+  -H 'content-type: application/json' -b cookies.txt -d @body.json | jq '.verification.ok'
+curl -s -X POST http://localhost:3000/api/graph/apply \
+  -H 'content-type: application/json' -b cookies.txt -d @body.json | jq '.graph.version'
+ID=$(curl -s -X POST http://localhost:3000/api/records/work_order \
+  -H 'content-type: application/json' -b cookies.txt \
+  -d '{"data":{"title":"Check exhaust temperature","alarm_id":"alarm-0001"}}' | jq -r .id)
+curl -s -X POST http://localhost:3000/api/actions/escalate_moc \
+  -H 'content-type: application/json' -b cookies.txt \
+  -d "{\"recordId\":\"$ID\",\"payload\":{}}" | jq '.record.data.moc_status'
+```
+
+Prints `true`, `3`, then `"requested"`.
+
+Three guard types exist:
+
+| Guard | Blocks when |
+| ----- | ----------- |
+| `require_non_empty` | The field is missing, `null`, `""` or whitespace. Text fields only |
+| `forbid_when` | The field equals `equals` |
+| `numeric_compare` | The number fails `lt`, `lte`, `gt`, `gte`, `eq` or `neq` |
+
+## What you see
+
+- The Escalate to MOC action appears on work orders.
+- On a closed work order, the server answers `422 guard_violation` and the UI shows "A closed work
+  order cannot be escalated to MOC" next to the action.
+- On an open work order, the same action succeeds and sets `moc_status` to `requested`.
+- The guard also applies to direct writes. Setting `status: "closed"` in a plain record update
+  reaches `close_work_order`, so its root cause guard runs there too.
+
+## If it fails
+
+Trying to require `alarm.value` (a `number` field) to be non-empty returns:
+
+```json
+{
+  "ok": false,
+  "errors": [
+    {
+      "check": "guard_fields",
+      "code": "guard_field_not_text",
+      "message": "Guard require_non_empty needs \"alarm.value\" to hold text, not number",
+      "path": "ops[0].guard",
+      "opIndex": 0
+    }
+  ]
+}
+```
+
+Fix: pick a text field (`string`, `enum`, `datetime` or `reference`), or use a different guard.
+
+`forbid_when` with `equals: null` blocks only when the field is explicitly `null`. A missing
+field is `undefined`, and `undefined === null` is false, so a record without the field passes.
+`verify()` skips the value compatibility check when `equals` is `null`, so the guard passes
+verify on any field type.
+
+Other real failures:
+
+- `guard_action_missing` when `add_guard` names an action that does not exist. Fix: add the action
+  first or fix the id.
+- `guard_field_missing` when the field is not on the entity. Fix: add the field or fix the name.
+- `guard_field_not_numeric` when `numeric_compare` targets a non-number field. Fix: use a
+  `number` field.
+- `guard_value_incompatible` when `forbid_when` `equals` does not fit the field type, for example
+  an enum value that is not in `enumValues`. Fix: use one of the allowed values.

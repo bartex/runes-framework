@@ -1,0 +1,117 @@
+---
+title: Deploying
+description: Run the production build, set the database path, configure env vars, health check, and the security model of this build.
+order: 23
+---
+
+Runes runs as one long-lived Node.js process with a local SQLite file. It does not fit serverless
+functions or multiple instances.
+
+## Build and run
+
+```bash
+cd framework
+npm run build
+npm run start
+```
+
+`npm run start` runs `next start` on port 3000 unless `PORT` is set.
+
+## Database path
+
+SQLite is the only store. The file path comes from `RUNES_DB_PATH`; when it is unset the default is
+`path.join(process.cwd(), "data", "runes.sqlite")` (`src/lib/db/connection.ts`). A relative path
+resolves against the working directory of the server process.
+
+- In production set `RUNES_DB_PATH` to an absolute path on a persistent volume, for example
+  `/var/lib/runes/runes.sqlite`.
+- SQLite runs in WAL mode and creates `-wal` and `-shm` files next to the database. Keep them on
+  the same volume.
+- `RUNES_DB_PATH=:memory:` gives a throwaway database that is lost on restart.
+- The database is opened once per process and cached on `globalThis`.
+
+## Why one process
+
+- `better-sqlite3` is a native module that opens a local file. It works on a VM, a container with
+  a mounted volume, or a machine on site. It does not work on serverless platforms with an
+  ephemeral filesystem.
+- WAL mode with a 5000 ms busy timeout allows concurrent readers in one process. It is not a
+  shared database for several app instances.
+- The live compile rate limiter is in memory, per process (`src/lib/compile/rate-limit.ts`). A
+  second instance has its own counters, and a restart resets them. A multi-instance deployment
+  needs a shared store.
+
+## HTTPS and cookies
+
+The session cookie is set with `httpOnly`, `sameSite: "lax"`, `path: "/"`, 7-day max age, and
+`secure: process.env.NODE_ENV === "production"` (`src/lib/http/responses.ts`).
+
+In production serve the app over HTTPS, for example behind a TLS reverse proxy. Browsers do not
+send a `secure` cookie over plain HTTP (localhost is exempt in most browsers). Run with
+`NODE_ENV=production`, which `next build` and `next start` set.
+
+In production the `x-runes-session` header is ignored; only the `runes_session` cookie is
+accepted. In development the header is accepted for scripts and tests.
+
+## Environment variables in production
+
+Set the variables in the process environment (or an env file loaded by your platform). See
+`framework/.env.example` for all names and defaults, and the
+[Quickstart table](getting-started.mdx#environment-variables) for each one.
+
+- `RUNES_MODEL_BASE_URL` points at the hosted provider default or your self-hosted server. Set it
+  to your own OpenAI-compatible endpoint for self-hosted hosting.
+- The provider API key is read only when the base URL is the default hosted endpoint over `https`.
+- Restart the process after changing environment variables. The database path is read on first
+  use; the model router config is resolved per call.
+
+Check the effective mode after start:
+
+```bash
+curl -s https://your-host/api/session | jq '.runtime'
+```
+
+`runtime.hostingMode` is the hosted-provider mode, `self-hosted` or `offline-preset`.
+`runtime.endpoint` is the model base URL with credentials removed. `runtime.models` lists the
+model id per slot.
+
+## Health check
+
+`GET /api/session` returns `200` with the session JSON and no network calls. Use it as a liveness
+check. A call without a cookie creates a new session (seeded records and telemetry, one row in
+`sessions`); send a cookie or accept that each cookieless probe creates a session. There is no
+separate health route and no session cleanup job.
+
+## Security model
+
+This build is a demo-grade runtime with no accounts. Read this before exposing it.
+
+- **Sessions are anonymous cookies.** There is no login, OIDC/JWT, role model or admin view across
+  sessions. The session id is a random UUID v4 in the `runes_session` cookie.
+- **Anyone holding a session cookie can use every route for that session.** `POST /api/ingest`,
+  `POST /api/compile`, `POST /api/records/[entityId]`, `POST /api/actions/[actionId]`,
+  `POST /api/graph/verify`, `POST /api/graph/apply`, `POST /api/graph/rollback` and
+  `POST /api/session/reset` have no other access check. Do not expose the server to untrusted
+  users without an authenticating proxy in front.
+- **Rate limits are per session and in memory.** Clearing cookies creates a new session with a
+  fresh live-compile budget (20 per 10 minutes, 2 concurrent, 300 global per process).
+- **The server makes outbound POST requests** to `<RUNES_MODEL_BASE_URL>/chat/completions` on live
+  compile. When `RUNES_STT_BASE_URL` is set, `POST /api/transcribe` also forwards uploaded audio
+  to `<RUNES_STT_BASE_URL>/v1/audio/transcriptions`. Both base URLs are set by the operator
+  through the environment, not by a request. The STT endpoint receives `RUNES_MODEL_API_KEY` as
+  its bearer token if set, and never `FIREWORKS_API_KEY`.
+- **The provider API key is only sent to an `https` hosted provider.** When the base URL is the
+  default hosted endpoint over `https`, the provider key (or `RUNES_MODEL_API_KEY`) is sent as
+  `Authorization: Bearer`. A self-hosted base URL never receives the provider key; it gets
+  `RUNES_MODEL_API_KEY` only if that variable is set. The default hosted host over plain `http`
+  counts as self-hosted.
+- **`GET /api/session` exposes runtime info.** It returns `runtime.models` (model ids),
+  `runtime.endpoint` and `runtime.sttEndpoint`, which are the base URLs with user info, query and
+  fragment stripped, plus `runtime.sttConfigured` and `runtime.sttModel`.
+- **Provider errors stay on the server.** A non-2xx reply from the model provider is logged on the
+  server (status and up to 2000 characters of the body) and the client receives only a generic
+  `502 model_upstream_status` error with `details.upstreamStatus`. The raw body is never returned.
+- Request bodies are capped at 256 KB and must be `application/json`. All responses carry
+  `Cache-Control: no-store`.
+
+See [Limits](limits.mdx) for the remaining hard caps and pending work.

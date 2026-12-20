@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 360 120" width="360" height="120" role="img" aria-label="runes">
+  <defs>
+    <path id="fall" d="M1 28 20 9C62 9 52 92 92 92H119L100 111H92C37 111 49 28 10 28Z"/>
+    <path id="rise" d="M1 111 20 92C56 92 48 43 93 43H119L100 62H94C60 62 69 111 20 111Z"/>
+    <mask id="upper-gap" maskUnits="userSpaceOnUse" x="0" y="0" width="120" height="120">
+      <path fill="white" d="M0 0H120V120H0Z"/>
+      <use href="#fall" fill="black" stroke="black" stroke-width="12"/>
+    </mask>
+    <mask id="lower-gap" maskUnits="userSpaceOnUse" x="0" y="0" width="120" height="120">
+      <path fill="white" d="M0 0H120V120H0Z"/>
+      <use href="#rise" fill="black" stroke="black" stroke-width="12"/>
+    </mask>
+  </defs>
+  <g transform="translate(0 6) scale(0.9)">
+    <path mask="url(#upper-gap)" fill="#0B0F0D" d="M1 62 20 43C44 43 51 9 81 9H119L100 28H82C60 28 55 62 20 62Z"/>
+    <use href="#fall" fill="#0B0F0D" mask="url(#lower-gap)"/>
+    <use href="#rise" fill="#14532D"/>
+  </g>
+  <text x="128" y="84" font-family="Geist, Figtree, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="64" font-weight="700" letter-spacing="-0.01em" fill="#0B0F0D">runes</text>
+</svg>

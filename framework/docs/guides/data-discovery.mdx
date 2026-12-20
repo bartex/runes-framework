@@ -1,0 +1,133 @@
+---
+title: Use live data and the current screen in a request
+description: Make prompts that point at what is on screen or what telemetry says, using live_dom_tree and metrics_live.
+order: 17
+---
+
+Start a session:
+
+```bash
+curl -s http://localhost:3000/api/session -c cookies.txt >/dev/null
+```
+
+## Goal
+
+Write a request that names a panel or a metric the way a person sees it, and still gets a valid
+diff.
+
+## What you type
+
+```
+Highlight the panel that shows vibration.
+```
+
+Or:
+
+```
+Add a KPI for the metric that is in breach.
+```
+
+## What Runes produces
+
+For the vibration request, the browser sends the rendered panel tree and the server adds live
+telemetry. On the seeded `v1` dashboard at 1440x900 the tree has 20 nodes:
+
+```
+LIVE DOM TREE (20 nodes, x,y,w,h in px):
+- shell_header shell [0,0 1440x56] "PPlant OpsOverviewOfflineInspectReset demo"
+- shell_sidebar shell [0,56 224x844] "NavigationOverviewAssetsAlarms26 blocks, 3 actio"
+- nav_overview nav <shell_sidebar [12,98 200x34] "Overview"
+- nav_assets nav <shell_sidebar [12,134 200x34] "Assets"
+- nav_alarms nav <shell_sidebar [12,170 200x34] "Alarms2"
+- block_temperature_trend block [241,73 579x324] "TemperatureLast 60 minutes, limit 580 °C610.1°CT"
+- block_vibration_trend block [832,73 579x324] "VibrationLast 60 minutes, limit 6.5 mm/s6.9mm/sC"
+- block_open_alarms_kpi block [241,409 284x156] "Open alarms2Alarm records with status open"
+- block_pressure_kpi block [537,409 284x156] "Pressure41.8barLatest reading"
+- block_active_alarms block [832,409 579x408] "Active alarms2 open of 3SeverityAlarmValue / lim"
+- action_acknowledge_alarm unknown <block_active_alarms [1152,509 124x26] "Acknowledge alarm"
+- action_close_alarm unknown <block_active_alarms [1282,509 82x26] "Close alarm"
+- action_acknowledge_alarm unknown <block_active_alarms [1152,561 124x26] "Acknowledge alarm"
+- action_close_alarm unknown <block_active_alarms [1282,561 82x26] "Close alarm"
+- action_acknowledge_alarm unknown <block_active_alarms [1152,613 124x26] "Acknowledge alarm"
+- action_close_alarm unknown <block_active_alarms [1282,613 82x26] "Close alarm"
+- block_asset_fleet block [241,577 579x240] "Assets3 recordsNameKindPlant areaStatusLoad %Act"
+- action_adjust_load unknown <block_asset_fleet [713,674 80x26] "Adjust load"
+- action_adjust_load unknown <block_asset_fleet [713,719 80x26] "Adjust load"
+- action_adjust_load unknown <block_asset_fleet [713,764 80x26] "Adjust load"
+```
+
+```
+metrics_live:
+- pressure: latest=41.8 bar on Turbine-T1, 3 assets, shown in pressure_kpi
+- temperature: latest=610.1 °C on Turbine-T1 (threshold 580 -> BREACH), 3 assets, shown in temperature_trend
+- vibration: latest=6.9 mm/s on Compressor-C2 (threshold 6.5 -> BREACH), 3 assets, shown in vibration_trend
+```
+
+The model replies:
+
+```json
+{
+  "summary": "Highlight the vibration trend panel",
+  "ops": [
+    {
+      "op": "update_surface",
+      "targetRuneId": "block_vibration_trend",
+      "changes": { "emphasis": "highlight" }
+    }
+  ]
+}
+```
+
+`verify()` returns `ok: true`: `block_vibration_trend` is a registered rune id.
+
+How it works:
+
+- The browser scans `[data-rune-id]` nodes before each compile and sends up to 80 as
+  `domSnapshot`, with `runeId`, `kind`, `parentRuneId`, `label`, `rect` and `visible`. Labels come
+  from `textContent`, then `aria-label`, then `title`, cut to 48 characters.
+- `summarizeLiveMetrics` keeps the latest value per metric per asset and reports the highest
+  asset. `unit` comes from the first bound `timeseries` or `kpi` block; `threshold` comes only
+  from `timeseries` blocks. `breached` is `latest > threshold`.
+- The system prompt says `live_dom_tree` is the truth about what the user sees now, and
+  `metrics_live` is the list to pick metrics from.
+
+You can pin context yourself: click **Inspect** in the header and click a panel to pin its rune
+id, or click **Evolve** on a record to pin the record. The pin appears in
+`active_context.selected_rune_id` or `selected_record_id`.
+
+## What you see
+
+- The Vibration panel gets an accent glow after you activate the diff.
+- The result drawer shows the snapshot token estimate and DOM node count. Expand **Snapshot and
+  live DOM tree** to see exactly what the model received.
+- Hidden nodes are listed with `(hidden)`. Header controls are ignored by inspect clicks because
+  they carry `data-rune-ignore-inspect`.
+
+## If it fails
+
+If the model guesses a panel id that does not exist, for example `block_vibration`, `verify()`
+returns:
+
+```json
+{
+  "ok": false,
+  "errors": [
+    {
+      "check": "surfaces",
+      "code": "surface_not_registered",
+      "message": "Surface \"block_vibration\" is not a registered rune id; use one of the ids listed in inspect()",
+      "path": "ops[0]",
+      "opIndex": 0
+    }
+  ]
+}
+```
+
+Fix: use an id from the `surfaces registered:` line in the snapshot, which matches the
+`live_dom_tree` ids.
+
+Another real failure is `block_metric_unknown` when a new block names a metric that is not in
+telemetry, for example `block_metric_unknown` for `metricKey: "temp"`. Fix: use a key from
+`metrics_live` (`temperature`, `vibration` or `pressure` in the seeded session). An empty DOM tree
+means the app rendered no `[data-rune-id]` nodes or `domSnapshot` was not sent; the prompt still
+works, but the model cannot see the screen.

@@ -1,0 +1,250 @@
+---
+title: Records, Actions, Ingest and Compile API
+description: Copy-paste calls to create records, run guarded actions, ingest your own records and telemetry, and compile a prompt, with every status code and error.
+order: 20
+---
+
+Here is a record write, a guarded action and a compile in one sequence.
+
+```bash
+# 0. Open a session and keep the cookie.
+curl -s http://localhost:3000/api/session -c cookies.txt >/dev/null
+
+# 1. Create a work order. Defaults fill status=open and moc_status=none.
+ID=$(curl -s -X POST http://localhost:3000/api/records/work_order \
+  -H 'content-type: application/json' -b cookies.txt \
+  -d '{"data":{"title":"Check exhaust temperature","alarm_id":"alarm-0001"}}' \
+  | jq -r .id)
+
+# 2. Close it with no root cause. This returns 422 guard_violation.
+curl -s -X POST http://localhost:3000/api/actions/close_work_order \
+  -H 'content-type: application/json' -b cookies.txt \
+  -d "{\"recordId\":\"$ID\",\"payload\":{}}" | jq '.error'
+
+# 3. Close it with a root cause. status becomes closed.
+curl -s -X POST http://localhost:3000/api/actions/close_work_order \
+  -H 'content-type: application/json' -b cookies.txt \
+  -d "{\"recordId\":\"$ID\",\"payload\":{\"root_cause\":\"Cooling fan fouling\"}}" \
+  | jq '.record.data.status'
+
+# 4. Compile a prompt. Returns a diff plus verification; nothing is applied.
+curl -s -X POST http://localhost:3000/api/compile \
+  -H 'content-type: application/json' -b cookies.txt \
+  -d '{"prompt":"Highlight the active alarms panel","expectedVersion":2}' \
+  | jq '{mode, ok: .verification.ok, ops: (.diff.ops | length)}'
+```
+
+The work order entity comes from [Add a module](../guides/add-a-module.mdx).
+
+## POST /api/records/[entityId]
+
+Body: `{ "data": { "<field>": value } }` (strict object).
+
+`200` returns the stored record:
+
+```json
+{
+  "id": "work_order-3f1c2e0a-5c55-4d55-9a41-1e9d0f0c5b7a",
+  "entityId": "work_order",
+  "data": {
+    "title": "Check exhaust temperature",
+    "alarm_id": "alarm-0001",
+    "status": "open",
+    "moc_status": "none"
+  }
+}
+```
+
+- New ids are `<entityId>-<uuid>`.
+- Defaults are applied to missing fields.
+- Every `create` action on the entity has its guards enforced.
+- A transition reached by the new state also has its guards enforced.
+- Validation order: body, entity lookup, payload types, defaults, required fields, references,
+  one-to-one uniqueness, guards, insert.
+
+| Status | Code | Notes |
+| ------ | ---- | ----- |
+| 400 | `invalid_request` | Body shape wrong |
+| 404 | `entity_not_found` | Entity not in the graph |
+| 422 | `invalid_payload` | Unknown field or wrong type. `details` is `[{ field, message }]` |
+| 422 | `missing_required_fields` | Required field missing or empty |
+| 422 | `invalid_reference` | Reference points at a missing record |
+| 422 | `duplicate_reference` | A `one_to_one` target is already used |
+| 422 | `guard_violation` | A guard rejected the write |
+
+## POST /api/actions/[actionId]
+
+Body: `{ "recordId"?: string, "payload"?: object }`.
+
+- `create` actions: omit `recordId`. Sending one is `400 unexpected_record_id`.
+- `update` and `transition`: `recordId` is required. Missing is `400 record_id_required`.
+- `payload` defaults to `{}`.
+
+`200`:
+
+```json
+{ "actionId": "close_work_order", "record": { "id": "work_order-...", "entityId": "work_order", "data": {} } }
+```
+
+Behaviour: merge current data and payload, set `targetField` to `targetValue` if present, run
+guards, run record-state checks, insert or update in one transaction.
+
+| Status | Code | Notes |
+| ------ | ---- | ----- |
+| 400 | `invalid_request` | Body shape wrong |
+| 400 | `unexpected_record_id` | `recordId` sent to a `create` action |
+| 400 | `record_id_required` | `recordId` missing for update or transition |
+| 404 | `action_not_found` | Action not in the graph |
+| 404 | `entity_not_found` | Action entity not in the graph |
+| 404 | `record_not_found` | No record with that id on the action's entity |
+| 422 | `invalid_payload` | Unknown field or wrong type |
+| 422 | `guard_violation` | A guard rejected the action |
+| 422 | `missing_required_fields` | Required field missing in next state |
+| 422 | `invalid_reference` | Reference points at a missing record |
+| 422 | `duplicate_reference` | A `one_to_one` target is already used |
+
+A guard violation:
+
+```json
+{
+  "error": {
+    "status": 422,
+    "code": "guard_violation",
+    "message": "A backend guard rejected the action",
+    "details": [
+      {
+        "actionId": "close_work_order",
+        "guardIndex": 1,
+        "type": "require_non_empty",
+        "field": "root_cause",
+        "message": "Root cause is required to close a work order"
+      }
+    ]
+  }
+}
+```
+
+On `POST /api/records/[entityId]`, the top-level message is "A backend guard rejected the record".
+
+## POST /api/ingest
+
+Adds or updates records and appends telemetry points in the current session. Body (strict object):
+
+```json
+{
+  "records": [
+    { "id": "asset-t9", "entityId": "asset", "data": { "name": "Cooling pump P9", "kind": "compressor", "status": "degraded" } }
+  ],
+  "telemetry": [
+    { "assetId": "asset-t9", "metricKey": "vibration", "ts": "2026-12-16T12:00:00.000Z", "value": 7.2 }
+  ]
+}
+```
+
+- `records` is optional, up to 200 items. `id` is optional, 1 to 128 chars. `entityId` must exist
+  in the current graph version. `data` follows the same rules as
+  `POST /api/records/[entityId]`: field types, defaults, required fields, references, one-to-one
+  uniqueness and action guards. For an upsert, the existing record is the current state for the
+  guards.
+- Records are checked in order. Earlier records in the batch count as stored for later reference,
+  uniqueness and guard checks.
+- With an `id`, the record is upserted. Without one, the id is `<entityId>-<8 hex chars>`.
+- An `id` that already belongs to another entity is rejected.
+- The same `id` twice in one batch is rejected with `422 duplicate_record_id`. `details` is
+  `{ field, previousIndex }`.
+- `telemetry` is optional, up to 2000 items. `assetId` is 1 to 128 chars and trimmed, `metricKey`
+  is an id, `ts` is a date string stored as ISO, `value` is a finite number. Points are appended,
+  not deduplicated.
+- Send at least one record or one telemetry point.
+- All records are validated before the write. One bad record rejects the whole request.
+
+`200`:
+
+```json
+{
+  "records": { "added": 1, "updated": 0, "total": 7 },
+  "telemetry": { "added": 1, "total": 541 },
+  "metrics": ["pressure", "temperature", "vibration"]
+}
+```
+
+`records.total` and `telemetry.total` count all rows in the session. `metrics` is the sorted list
+of metric keys, which is what the compile snapshot uses for `metrics_live`.
+
+| Status | Code | Notes |
+| ------ | ---- | ----- |
+| 400 | `invalid_request` | Body shape wrong, too many items, or bad telemetry field. `details` is `[{ path, message }]` |
+| 400 | `empty_ingest` | Neither `records` nor `telemetry` has an item |
+| 413 | `payload_too_large` | Body is over 256 KB |
+| 422 | `duplicate_record_id` | Same `id` twice in one batch. `details` is `{ field, previousIndex }` |
+| 422 | `invalid_records` | Entity missing, bad field, missing required field, bad reference, one-to-one taken, guard rejected, or id on another entity. `details` is `[{ field, message }]` |
+
+The UI does not poll for ingested data. Reload the page to see it. See
+[Connect Your Data](../core-concepts/data-sources.mdx) for the full flow.
+
+## POST /api/compile
+
+Turns a prompt into a diff and verifies it. Never changes the graph.
+
+Body (strict object):
+
+| Field | Type | Notes |
+| ----- | ---- | ----- |
+| `prompt` | string, 1 to 2000 chars | Required |
+| `presetId` | string, 1 to 64 chars | One of `canvas-reflow`, `shell-restyle`, `work-orders-module`, `moc-escalation` |
+| `mode` | `live` or `preset` | Default `live` when live is available, else `preset` |
+| `modelSlot` | `slm`, `base` or `frontier` | Default `slm` |
+| `targetRuneId` | string | Pinned surface id |
+| `selectedRecordId` | string | Pinned record id |
+| `expectedVersion` | integer >= 1 | Stale returns `409 version_conflict` |
+| `domSnapshot` | array of up to 80 nodes | Live DOM tree |
+
+Each DOM node needs all fields: `runeId`, `kind`, `parentRuneId` (string or `null`), `label`,
+`rect` (`{ x, y, w, h }`) and `visible`.
+
+`200` response from a preset compile (`mode: "preset"`):
+
+```json
+{
+  "mode": "preset",
+  "modelSlot": "slm",
+  "modelId": null,
+  "metrics": null,
+  "snapshot": {
+    "text": "graph plant_ops v1 \"Industrial Plant Ops\" domain=industrial_plant\n...",
+    "estimatedTokens": 627
+  },
+  "dom": null,
+  "version": 1,
+  "diff": {
+    "summary": "Reflow the dashboard: wider trends, balanced KPI row, aligned panels",
+    "ops": []
+  },
+  "verification": { "ok": true, "checks": [], "errors": [], "warnings": [] }
+}
+```
+
+- `mode` is `live`, `preset` or `offline-preset`.
+- A live reply has `mode: "live"`, `modelId` set to the configured model id for the slot, and
+  `metrics` with `latencyMs`, `promptTokens`, `completionTokens` and `tokensPerSec` measured from
+  the provider reply. The values differ on every call.
+- Presets return `modelId: null` and `metrics: null`.
+- `dom` is `null` when no nodes were sent. Otherwise it has `nodeCount` and the formatted
+  `LIVE DOM TREE` text.
+- `snapshot.estimatedTokens` is `ceil(text.length / 4)`.
+- The example trims `snapshot.text` and `diff.ops`; the real response carries the full `inspect()`
+  output plus `metrics_live`, and all ops.
+
+Presets:
+
+| Id | Requires |
+| -- | -------- |
+| `canvas-reflow` | none |
+| `shell-restyle` | none |
+| `work-orders-module` | none |
+| `moc-escalation` | `work_order` |
+
+Errors are listed in [Hosting](../hosting.mdx#compile-errors): `400 invalid_request`,
+`unknown_preset`, `offline_no_preset`, `live_unavailable`; `409 version_conflict`,
+`preset_not_applicable`; `422 invalid_model_output`; `429 rate_limited`; `499 model_aborted`;
+`502 model_network`, `model_upstream_status`; `504 model_timeout`.

@@ -1,0 +1,175 @@
+---
+title: Use Runes in Next.js
+description: Where the entry points are, what to copy into your own Next.js App Router app, how to swap the preset, and how to remove the demo presets.
+order: 4
+---
+
+Runes is a Next.js 16 App Router app (React 19, Tailwind v4, `better-sqlite3`, `zod`). There is
+no npm package yet: run it from `framework/` or copy the source into your repo. A package is
+planned.
+
+## Entry points
+
+| Path | What it is |
+| ---- | ---------- |
+| `src/app/page.tsx` | Renders `<RunesShell />` |
+| `src/app/layout.tsx` | Fonts and `globals.css` |
+| `src/app/api/*` | Route handlers: session, reset, graph verify/apply/rollback, records, actions, ingest, compile |
+| `src/lib/runes/*` | Pure engine: schema, inspect, verify, apply, rollback, guards, data source. No Next.js or React imports |
+| `src/lib/cli/verify.ts` | Verifier wrapper used by the CLI |
+| `src/lib/server/runtime-service.ts` | Session, graph, record and action services |
+| `src/lib/server/ingest-service.ts` | `POST /api/ingest` |
+| `src/lib/compile/*` | Model router, compile service, rate limiter, demo presets |
+| `src/lib/db/*` | SQLite connection and stores |
+| `src/lib/presets/industrial-plant.ts` | Seed graph, records and telemetry |
+| `scripts/verify-cli.ts` | CLI entry for `npm run verify:cli` |
+
+## Copy into your own app
+
+Copy these from `framework/` into a Next.js 16 App Router project:
+
+| Path | Why |
+| ---- | --- |
+| `src/` | All app code, engine, server services, UI and seed |
+| `scripts/verify-cli.ts` | `npm run verify:cli` entry |
+| `package.json`, `package-lock.json` | Dependencies and the `verify:cli` script (`tsx scripts/verify-cli.ts`) |
+| `next.config.ts` | Tailwind v4 Turbopack loader, `cacheComponents`, `partialPrefetching` |
+| `tsconfig.json` | `@/*` -> `./src/*` path alias |
+| `eslint.config.mjs`, `vitest.config.mts`, `.prettierrc.json`, `.prettierignore` | Lint, test and format config |
+| `.env.example` | Environment variable names |
+| `public/` | Static assets referenced by the app |
+
+`docs/` and `README.md` are optional. `src/lib/server/*` seeds sessions on the server: each
+service holds `const ACTIVE_PRESET = industrialPlantPreset`. `RunesShell` does not seed anything;
+it calls `GET /api/session` and renders the response.
+
+## Swap the seed for your own preset
+
+1. Create `src/lib/presets/my-app.ts` exporting a `Preset` from `src/lib/presets/types.ts`:
+   `{ id, graph, buildSeed(now) }`. `graph` must parse as `AppGraphSchema`.
+2. Edit these three files and replace the `industrialPlantPreset` import and `ACTIVE_PRESET`
+   constant with your preset:
+   - `src/lib/server/runtime-service.ts`
+   - `src/lib/server/compile-service.ts`
+   - `src/lib/server/ingest-service.ts`
+3. Optional: update `scripts/dump-parity.ts`, which also imports `industrialPlantPreset`.
+4. Update tests that import `industrial-plant.ts` or `industrial-plant-diffs.ts`.
+
+## Remove the Industrial Plant demo presets
+
+The four demo presets live in `src/lib/compile/presets.ts` (`COMPILE_PRESETS`). Set it to `[]` or
+delete the entries. The demo preset ideas disappear from the Ideas popover, and a compile
+request with an unknown `presetId` returns `400 unknown_preset`. In Offline mode with no
+presets, only live compile works. The preset tests in `src/lib/compile/presets.test.ts` and
+`src/lib/compile/compile-service.test.ts` need updating. `src/lib/presets/industrial-plant-diffs.ts`
+is imported by tests only and can stay or go with them.
+
+## Page and layout
+
+```tsx
+import { RunesShell } from "@/components/runes/RunesShell";
+
+export default function Home() {
+  return <RunesShell />;
+}
+```
+
+`src/app/layout.tsx` loads the fonts and the stylesheet:
+
+```tsx
+import type { Metadata } from "next";
+import { Geist, Geist_Mono } from "next/font/google";
+import "./globals.css";
+
+const geistSans = Geist({
+  variable: "--font-geist-sans",
+  subsets: ["latin"],
+});
+
+const geistMono = Geist_Mono({
+  variable: "--font-geist-mono",
+  subsets: ["latin"],
+});
+
+export const metadata: Metadata = {
+  title: "runes",
+  description: "The self-modifying application runtime",
+};
+
+export default function RootLayout({ children }: LayoutProps<"/">) {
+  return (
+    <html lang="en" className={`${geistSans.variable} ${geistMono.variable} h-full antialiased`}>
+      <body className="flex h-full flex-col overflow-hidden">{children}</body>
+    </html>
+  );
+}
+```
+
+## Route handlers
+
+Every route wraps its handler with `handleSessionRequest` and calls a service. Example
+`src/app/api/graph/apply/route.ts`:
+
+```ts
+import type { NextRequest } from "next/server";
+import { handleSessionRequest } from "@/lib/http/responses";
+import { applyGraphDiff } from "@/lib/server/runtime-service";
+
+export async function POST(request: NextRequest) {
+  return handleSessionRequest(request, applyGraphDiff);
+}
+```
+
+Routes that validate their own body pass an inline handler, like `src/app/api/compile/route.ts`:
+
+```ts
+export async function POST(request: NextRequest) {
+  return handleSessionRequest(request, async (database, sessionId, body, incoming) => {
+    const parsed = CompileRequestSchema.safeParse(body);
+
+    if (!parsed.success) {
+      const issues = parsed.error.issues.map((issue) => ({
+        path: issue.path.map(String).join("."),
+        message: issue.message,
+      }));
+      return fail(400, "invalid_request", "Request body is invalid", issues);
+    }
+
+    return compileDiff(database, sessionId, parsed.data, { signal: incoming.signal });
+  });
+}
+```
+
+- Session: the `runes_session` cookie holds a UUID (or `x-runes-session` in development). It is
+  `httpOnly`, `sameSite: "lax"`, `secure` in production, 7 days.
+- `handleSessionRequest` reads the JSON body (256 KB cap), opens SQLite, calls the handler and
+  returns JSON with `no-store` and the session header. Every table is keyed by `session_id`.
+
+## Custom adapter
+
+The server builds its data source in six places: `verifyGraphDiff`, `applyGraphDiff`,
+`createRecord` and `runAction` in `src/lib/server/runtime-service.ts`, `compileDiff` in
+`src/lib/server/compile-service.ts`, and `ingestData` in `src/lib/server/ingest-service.ts`. Each
+has `const dataSource = new SqliteDataSource(database, sessionId);`. Replace that constructor with
+your own `RunesDataSource` factory to read records and telemetry from another system. See
+[Connect your data](../core-concepts/data-sources.mdx).
+
+## Custom screen
+
+Wrap your component in `RuneSurface` with a `runeId` the graph knows (`shell_header`,
+`shell_sidebar`, `nav_<id>`, `block_<id>`, `action_<id>`). Inside the shell, `useRunes()` is
+already available:
+
+```tsx
+"use client";
+
+import { RuneSurface } from "@/components/runes/RuneSurface";
+
+export function MyPanel() {
+  return (
+    <RuneSurface runeId="block_asset_fleet" kind="block">
+      <p>My custom panel</p>
+    </RuneSurface>
+  );
+}
+```

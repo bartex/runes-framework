@@ -1,0 +1,180 @@
+---
+title: Move and resize dashboard panels
+description: Rearrange panels on the 12-column canvas, swap two blocks, add and remove blocks, and fix overlap errors.
+order: 14
+---
+
+Start a session:
+
+```bash
+curl -s http://localhost:3000/api/session -c cookies.txt >/dev/null
+```
+
+## Goal
+
+Change where panels sit and how big they are on the dashboard, with no overlap.
+
+## What you type
+
+```
+Tidy the dashboard: give the temperature trend more room, balance the KPI row, and align the panels without overlap.
+```
+
+Or simply:
+
+```
+Swap the temperature and vibration panels.
+```
+
+## What Runes produces
+
+The reflow diff (preset `canvas-reflow`):
+
+```json
+{
+  "summary": "Reflow the dashboard: wider trends, balanced KPI row, aligned panels",
+  "ops": [
+    {
+      "op": "update_dashboard_block",
+      "blockId": "temperature_trend",
+      "changes": { "position": { "x": 0, "y": 0, "w": 7, "h": 4 } }
+    },
+    {
+      "op": "update_dashboard_block",
+      "blockId": "vibration_trend",
+      "changes": { "position": { "x": 7, "y": 0, "w": 5, "h": 4 } }
+    },
+    {
+      "op": "update_dashboard_block",
+      "blockId": "open_alarms_kpi",
+      "changes": { "position": { "x": 0, "y": 4, "w": 4, "h": 2 } }
+    },
+    {
+      "op": "update_dashboard_block",
+      "blockId": "pressure_kpi",
+      "changes": { "position": { "x": 4, "y": 4, "w": 4, "h": 2 } }
+    },
+    {
+      "op": "update_dashboard_block",
+      "blockId": "asset_fleet",
+      "changes": { "position": { "x": 8, "y": 4, "w": 4, "h": 5 } }
+    },
+    {
+      "op": "update_dashboard_block",
+      "blockId": "active_alarms",
+      "changes": { "position": { "x": 0, "y": 6, "w": 8, "h": 3 } }
+    }
+  ]
+}
+```
+
+A swap in one diff also passes:
+
+```json
+{
+  "summary": "Swap the two trend blocks",
+  "ops": [
+    {
+      "op": "update_dashboard_block",
+      "blockId": "temperature_trend",
+      "changes": { "position": { "x": 6, "y": 0, "w": 6, "h": 4 } }
+    },
+    {
+      "op": "update_dashboard_block",
+      "blockId": "vibration_trend",
+      "changes": { "position": { "x": 0, "y": 0, "w": 6, "h": 4 } }
+    }
+  ]
+}
+```
+
+`verify()` checks layout on the final state, so both pass.
+
+The grid is 12 columns. Positions are `{ x, y, w, h }`, integers, `x >= 0`, `y >= 0`, `w >= 1`,
+`h >= 1`, and `x + w <= 12`.
+
+To add a block, use `add_dashboard_block`:
+
+```json
+{
+  "op": "add_dashboard_block",
+  "block": {
+    "id": "pressure_trend",
+    "type": "timeseries",
+    "title": "Pressure",
+    "metricKey": "pressure",
+    "position": { "x": 0, "y": 9, "w": 6, "h": 4 },
+    "config": { "unit": "bar", "threshold": 45 }
+  }
+}
+```
+
+To remove one, use `remove_dashboard_block`:
+
+```json
+{ "op": "remove_dashboard_block", "blockId": "pressure_kpi" }
+```
+
+Removal passes verify with a `block_removed` warning. The data stays.
+
+## What you see
+
+- The Temperature chart is wider (7 columns instead of 6), Vibration is narrower.
+- The KPI row is balanced at 4 columns each.
+- Panels slide to their new positions over 500ms.
+- Row height depends on density: 72px compact, 84px comfortable.
+- Width and left position are percentages of the canvas, so the layout scales with the window.
+
+The snapshot shows free space as a canvas map:
+
+```
+canvas 12 cols, next_free_y=9
+  y0-8 ############
+```
+
+## If it fails
+
+Moving `pressure_kpi` onto `open_alarms_kpi`'s cells:
+
+```json
+{
+  "summary": "Move pressure KPI onto the open alarms KPI",
+  "ops": [
+    {
+      "op": "update_dashboard_block",
+      "blockId": "pressure_kpi",
+      "changes": { "position": { "x": 0, "y": 4, "w": 3, "h": 2 } }
+    }
+  ]
+}
+```
+
+returns:
+
+```json
+{
+  "ok": false,
+  "errors": [
+    {
+      "check": "layout",
+      "code": "block_overlap",
+      "message": "Block \"pressure_kpi\" overlaps block \"open_alarms_kpi\"",
+      "path": "dashboardBlocks[3]"
+    }
+  ]
+}
+```
+
+Layout errors report the block's index in `dashboardBlocks` and have no `opIndex`. Fix: move the
+block to a free cell, or move both blocks in one diff so the final state has no overlap.
+
+Other real failures:
+
+- `block_out_of_grid` when `x + w` is greater than 12, for example `pressure_kpi` with `x: 8,
+  w: 6` gives "Block \"pressure_kpi\" ends at column 14, past the 12-column grid". Fix: reduce `w`
+  or move `x` left.
+- `block_missing` when the block id does not exist. Fix: use an id from the snapshot block list.
+- `block_metric_unknown` when a new timeseries or KPI uses a metric key that is not in
+  `metrics_live`. Fix: use one of the keys from `metrics_live`.
+- `block_action_missing` or `block_action_entity_mismatch` on an action form. Fix: use an existing
+  action and the action's entity.

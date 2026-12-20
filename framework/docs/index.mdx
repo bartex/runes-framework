@@ -1,0 +1,55 @@
+---
+title: Runes Framework
+description: Change a running data-driven web app, dashboard or internal tool by describing the change in one sentence. Runes checks the change, applies it live, and rolls it back in one click.
+order: 1
+---
+
+![runes](logo.svg)
+
+Runes is a runtime for data-driven web apps, dashboards and internal tools. The whole app is one
+JSON document: entities, actions, guards, panels, theme and navigation. A change is one diff
+written by Runes-1, checked by `verify()` and applied live as a new version.
+
+## What you can change
+
+- Add an entity, a field, a relation or a whole module with a table, a form and a nav entry.
+- Add guards: required fields, forbidden values, numeric limits. Enforced on the server.
+- Move and resize dashboard panels on the 12-column grid.
+- Change colours, radius, density, sidebar items and surface highlights.
+- Roll back to any earlier version with one click. Rollback restores that version and discards
+  newer ones.
+- Load records and telemetry with `POST /api/ingest`, or plug in your own adapter.
+
+## Start here
+
+1. **Install.** Clone the repo, then `cd runes/framework`, `npm install`, `npm run dev`, open
+   `http://localhost:3000`. Not on npm yet. See [Quickstart](getting-started.mdx).
+2. **First diff.** Type a sentence in the bar and activate it. See [The Runes panel](getting-started/panel.mdx)
+   and the [Guides](guides/index.mdx).
+3. **API.** [Session and graph](api-reference/session-and-graph.mdx),
+   [records, actions, ingest and compile](api-reference/records-actions-compile.mdx),
+   [verify-cli](api-reference/verify-cli.mdx).
+4. **Limits.** [Limits](limits.mdx) lists what this build does not do and the hard caps.
+
+## Data adapters
+
+Two adapters ship: `MemoryDataSource` for tests and standalone use, and `SqliteDataSource` for the
+Next.js server. REST, Postgres and MQTT adapters are yours to write against the five synchronous
+methods of `RunesDataSource`; see [Connect your data](core-concepts/data-sources.mdx).
+
+To inject a custom adapter in the server, replace `new SqliteDataSource(database, sessionId)` in
+`src/lib/server/runtime-service.ts` (verify, apply, record create and actions),
+`src/lib/server/compile-service.ts` (compile snapshot) and `src/lib/server/ingest-service.ts`
+(ingest).
+
+## More
+
+- **[How it works](core-concepts/how-it-works.mdx)**. One flow diagram and links to the details.
+- **[Use Runes in Next.js](getting-started/nextjs.mdx)**. Entry points, copy list, your own preset.
+- **Concepts**: [graph and diff](core-concepts/graph-and-diff.mdx), [verify](core-concepts/verify.mdx),
+  [guards](core-concepts/guards.mdx),
+  [surfaces, theme and layout](core-concepts/surfaces-theme-layout.mdx).
+- **[Hosting](hosting.mdx)**. Hosted LLM provider, self-hosted server or offline demo.
+- **[Deploying](deploying.mdx)**. Production build, `RUNES_DB_PATH`, HTTPS cookies and the security
+  model.
+- **[ARCHITECTURE.md](ARCHITECTURE.md)**. The deeper runtime contract.

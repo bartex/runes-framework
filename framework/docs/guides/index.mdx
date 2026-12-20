@@ -1,0 +1,26 @@
+---
+title: Guides
+description: Task-focused walkthroughs. Each one starts with a session step and the goal, shows the request, the diff Runes produces, what you see, and how to fix it if verify says no.
+order: 11
+---
+
+A guide is one task you actually want to do, start to finish. Each one opens with the session
+step (`curl -s http://localhost:3000/api/session -c cookies.txt >/dev/null`), then the same five
+sections: the goal in one sentence, the request you type, the JSON diff Runes produces (trimmed to
+the important parts), the result on screen, and the real `verify()` error you get if the change is
+wrong plus how to fix it. Start with the module guide, then pick the task you need.
+
+1. **[Add a new module from one sentence](add-a-module.mdx)**. Build Work Orders linked to alarms,
+   with a table, a form and a sidebar entry.
+2. **[Make a field required before closing](add-a-guard.mdx)**. Add backend guards that block an
+   action with a clear `422` message.
+3. **[Move and resize dashboard panels](reflow-the-canvas.mdx)**. Rearrange the 12-column canvas
+   without overlap.
+4. **[Restyle the app](restyle-the-app.mdx)**. Change colours, density, corners, sidebar items and
+   panel highlights.
+5. **[Keep half-typed forms when the app changes](keep-form-state.mdx)**. Understand what drafts
+   survive a new version and what clears them.
+6. **[Use live data and the current screen in a request](data-discovery.mdx)**. Make prompts like
+   "highlight the panel that shows vibration" work.
+7. **[Trace one request from prompt to version](trace-a-request.mdx)**. Follow the Work Orders
+   request through the snapshot, the model, `verify()`, apply and rollback.
