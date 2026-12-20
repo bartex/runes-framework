@@ -7,7 +7,7 @@ order: 1
 ![runes](logo.svg)
 
 Runes lets you change a running web app by typing a sentence. It keeps the whole app in one
-versioned JSON graph. The Runes-1 30B model turns your sentence into a small diff, `verify()`
+versioned JSON graph. The Runes-1 model turns your sentence into a small diff, `verify()`
 checks it, and the runtime applies it live as a new version. One click rolls back.
 
 ## Runes in 30 seconds
@@ -15,7 +15,7 @@ checks it, and the runtime applies it live as a new version. One click rolls bac
 ![How Runes works](diagrams/how-it-works.svg)
 
 1. You type: _"add work orders linked to alarms, require a root cause before closing"_.
-2. Runes-1 30B returns one JSON diff: a new entity, a relation, an action with a guard, a table,
+2. Runes-1 returns one JSON diff: a new entity, a relation, an action with a guard, a table,
    a form and a nav item.
 3. `verify()` runs 11 deterministic checks in-process. No model, no guesswork.
 4. The diff applies in one SQLite transaction as `vN+1`. Open forms keep their drafts.
@@ -28,7 +28,7 @@ checks it, and the runtime applies it live as a new version. One click rolls bac
 | **[Quickstart](getting-started.mdx)** | Run the app locally in five minutes and make your first change |
 | **[Connect your data](core-concepts/data-sources.mdx)** | Load records and telemetry with `POST /api/ingest` or your own adapter |
 | **[How verify works](core-concepts/verify.mdx)** | The 11 checks that decide whether a change is safe |
-| **[Host Runes-1 30B](hosting.mdx)** | Serve the model with vLLM FP8, use Fireworks, or run offline |
+| **[Host Runes-1](hosting.mdx)** | Serve the model with vLLM FP8, use Fireworks, or run offline |
 
 ## What you can change
 

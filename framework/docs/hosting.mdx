@@ -4,7 +4,7 @@ description: Run Runes-1 on a hosted LLM provider with an API key, or self-host 
 order: 18
 ---
 
-Runes calls one model, **Runes-1 30B**. It is a fine-tune of `meta-models/Muse-Glimmer-30B` (LoRA
+Runes calls one model, **Runes-1**. It is a fine-tune of `meta-models/Muse-Glimmer-30B` (LoRA
 r=16 SFT, then offline GRPO), merged into BF16 weights on Hugging Face:
 [bartdarebel/runes-1-30b](https://huggingface.co/bartdarebel/runes-1-30b). On 28 held-out
 scenarios it scores 100% JSON valid, 96.43% verify pass and 89.29% intent pass. Served FP8 with

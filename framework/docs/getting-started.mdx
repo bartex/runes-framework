@@ -34,7 +34,7 @@ set, the connection reads **Offline** and the four demo presets still run.
 Restart `npm run dev` after one of these:
 
 - **Hosted Fireworks**: set `FIREWORKS_API_KEY` in `framework/.env`.
-- **Self-hosted**: serve Runes-1 30B (`bartdarebel/runes-1-30b`) on vLLM with
+- **Self-hosted**: serve Runes-1 (`bartdarebel/runes-1-30b`) on vLLM with
   `--quantization fp8`, then set `RUNES_MODEL_BASE_URL=http://localhost:8000/v1` and
   `RUNES_SLM_MODEL=runes-1-30b`. No key needed.
 - **Voice input (optional)**: set `RUNES_STT_BASE_URL` to a Whisper endpoint. Off when unset.
