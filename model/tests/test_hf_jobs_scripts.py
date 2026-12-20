@@ -1705,14 +1705,21 @@ class ModalServeTests(unittest.TestCase):
         serve_path = MODEL_ROOT / "serve" / "modal_vllm.py"
         source = serve_path.read_text(encoding="utf-8")
         ast.parse(source, filename=str(serve_path))
-        self.assertNotIn("pip_install", source)
+        self.assertNotIn(".pip_install(", source)
         self.assertNotIn("HF_HUB_ENABLE_HF_TRANSFER", source)
+        self.assertIn('add_python="3.12"', source)
+        self.assertIn('"HF_XET_HIGH_PERFORMANCE": "1"', source)
+        self.assertIn("DOWNLOAD_IMAGE", source)
+        self.assertIn("uv_pip_install", source)
 
         class FakeImage:
             def entrypoint(self, *args: object, **kwargs: object) -> FakeImage:
                 return self
 
             def env(self, *args: object, **kwargs: object) -> FakeImage:
+                return self
+
+            def uv_pip_install(self, *args: object, **kwargs: object) -> FakeImage:
                 return self
 
         class FakeVolume:
@@ -1752,7 +1759,8 @@ class ModalServeTests(unittest.TestCase):
             {
                 "App": FakeApp,
                 "Image": types.SimpleNamespace(
-                    from_registry=lambda *args, **kwargs: FakeImage()
+                    from_registry=lambda *args, **kwargs: FakeImage(),
+                    debian_slim=lambda *args, **kwargs: FakeImage(),
                 ),
                 "Volume": FakeVolume,
                 "Secret": FakeSecret,
@@ -1791,6 +1799,14 @@ class ModalServeTests(unittest.TestCase):
 
         command = module.build_serve_command()
         self.assertEqual(command[:3], ["vllm", "serve", "bartdarebel/runes-1-30b"])
+        self.assertEqual(
+            module.VLLM_BINARIES, ("/opt/venv/bin/vllm", "/usr/local/bin/vllm")
+        )
+        custom_command = module.build_serve_command("/opt/venv/bin/vllm")
+        self.assertEqual(
+            custom_command[:3],
+            ["/opt/venv/bin/vllm", "serve", "bartdarebel/runes-1-30b"],
+        )
         expected_flags = [
             "--served-model-name",
             "runes-1-30b",
