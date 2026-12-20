@@ -39,7 +39,7 @@ Every addressable part of the UI is wrapped in `<RuneSurface runeId kind>`. The 
 
 | Key | Effect |
 | --- | ------ |
-| `label` | Tooltip text |
+| `label` | Tooltip text; for `shell_sidebar`, the sidebar header label (default `Dashboard`) |
 | `accent` | Border colour |
 | `background` | Background colour |
 | `hidden` | `true` renders nothing |
@@ -121,11 +121,14 @@ canvas 12 cols, next_free_y=9
 - **`kpi`**: `config.aggregate` defaults to `count` over records (with optional `config.where`).
   `latest`, `avg` and `sum` read telemetry across all assets.
 - **`timeseries`**: one line per asset, optional `config.threshold` danger line and breach
-  markers, hover tooltip.
+  markers, hover tooltip. `config.assetIds` shows only the listed assets; each entry matches an
+  asset id or name, ignoring case and punctuation.
 - **`alarm_table`**: sorted by severity then newest first. Up to 2 transition actions per row,
   plus **Evolve** to pin the record.
-- **`entity_table`**: columns from `config.columns` or the first 6 fields. Row buttons open a
-  modal for non-create actions. Without `config.columns` it fills the screen for an entity view.
+- **`entity_table`**: columns from `config.columns` or all fields, up to 12, with horizontal
+  scroll. `config.sortBy` picks the column and `config.sortDirection` (`asc` or `desc`) the
+  order. Row buttons open a modal for non-create actions. Without `config.columns` it fills the
+  screen for an entity view.
 - **`action_form`**: runs `config.actionId`. `create` submits directly; `update` and `transition`
   need a record chosen first. Drafts survive graph changes; see
   [Keep half-typed forms](../guides/keep-form-state.mdx).

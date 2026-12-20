@@ -67,7 +67,7 @@ Returns the full session state. Creates and seeds the session on first call.
   "presetId": "industrial_plant",
   "graph": { "id": "plant_ops", "version": 1, "...": "full AppGraph" },
   "history": [
-    { "version": 1, "summary": "Seed graph", "createdAt": "2026-12-16T10:00:00.000Z", "entityIds": ["asset", "alarm"] }
+    { "version": 1, "summary": "Seed graph", "prompt": null, "createdAt": "2026-12-16T10:00:00.000Z", "entityIds": ["asset", "alarm"] }
   ],
   "records": [
     { "id": "asset-t1", "entityId": "asset", "data": { "name": "Turbine-T1", "kind": "turbine", "status": "degraded", "load_pct": 92 } }
@@ -91,7 +91,9 @@ Returns the full session state. Creates and seeds the session on first call.
 }
 ```
 
-`history` lists every version oldest first with `{ version, summary, createdAt, entityIds }`.
+`history` lists every version oldest first with `{ version, summary, prompt, createdAt, entityIds }`.
+`prompt` is the request stored with the version, or `null` for the seed and versions applied
+without a prompt.
 `runtime.hostingMode` is the hosted-provider mode, `self-hosted` or `offline-preset`.
 `runtime.endpoint` is the model base URL, credential-redacted: the response keeps only the origin
 and path, so user info, query and fragment never appear. `runtime.sttConfigured` is true when
@@ -125,9 +127,10 @@ A failed verification is still `200` with `verification.ok: false`.
 
 ## POST /api/graph/apply
 
-Same body as verify. If verification passes, appends `vN+1` in one transaction, backfills
-defaults for `add_field` ops with a `defaultValue`, and deletes records whose entity is not in the
-new graph.
+Same body as verify, plus an optional `prompt` string. The server trims it, caps it at 2000
+characters and stores it with the new version. If verification passes, appends `vN+1` in one
+transaction, backfills defaults for `add_field` ops with a `defaultValue`, and deletes records
+whose entity is not in the new graph.
 
 `200`:
 
@@ -135,7 +138,8 @@ new graph.
 { "graph": { "id": "plant_ops", "version": 2 }, "verification": { "ok": true } }
 ```
 
-The new version stores the diff and uses `diff.summary` as its summary.
+The new version stores the diff, uses `diff.summary` as its summary, and keeps the `prompt` when
+one was sent.
 
 | Status | Code | When |
 | ------ | ---- | ---- |
@@ -169,9 +173,10 @@ and `v2` cannot be restored; apply a diff again to move forward.
 
 ## History in the UI
 
-The version chip in the bottom bar reads `vN live`. Click it to open the version history sheet.
-The sheet lists every version newest first, with a **Roll back** button on each version that is
-not current. Rolling back calls `POST /api/graph/rollback` with the row's version and discards
+The version chip in the bottom bar reads `vN live`. Click it to open the **Versions of this app**
+sheet. The sheet lists every version newest first, with a **Roll back** button on each version
+that is not current. When a version has a `prompt`, it appears in quotes under the summary, cut
+to one line with the full text in a tooltip. Rolling back calls `POST /api/graph/rollback` with the row's version and discards
 every newer version.
 
 If the rollback would delete records, the sheet does not roll back yet. It shows a warning with

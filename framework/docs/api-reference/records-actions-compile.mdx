@@ -227,7 +227,8 @@ Each DOM node needs all fields: `runeId`, `kind`, `parentRuneId` (string or `nul
 - `mode` is `live`, `preset` or `offline-preset`.
 - A live reply has `mode: "live"`, `modelId` set to the configured model id for the slot, and
   `metrics` with `latencyMs`, `promptTokens`, `completionTokens` and `tokensPerSec` measured from
-  the provider reply. The values differ on every call.
+  the provider reply, plus `attempts` (1 or 2) and `repaired` (true when the second attempt
+  passed). The values differ on every call. See [One-shot repair](../core-concepts/verify.mdx#one-shot-repair).
 - Presets return `modelId: null` and `metrics: null`.
 - `dom` is `null` when no nodes were sent. Otherwise it has `nodeCount` and the formatted
   `LIVE DOM TREE` text.

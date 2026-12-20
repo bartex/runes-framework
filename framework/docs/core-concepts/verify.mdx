@@ -89,6 +89,21 @@ metric keys (for `block_metric_unknown`). The server and CLI pass both.
 | `no_data_loss` | `required_field_without_default` |
 | `reversible` | `data_element_removed` |
 
+## One-shot repair
+
+In live compiles, a diff that fails `verify()` goes back to the model once. The repair message
+says the rejected diff was not applied, lists the errors, and asks for a complete replacement diff
+against the unchanged graph. Schema-invalid diffs are retried too.
+
+The message adds targeted hints for common failures: field types, a `defaultValue` for a required
+field on an entity with records, valid block config keys, `block_missing` (use
+`add_dashboard_block`, not `update_dashboard_block`), and `entityId` placement (`alarm_table` and
+`entity_table` need top-level `entityId` on the block, not inside `config`).
+
+If the repaired diff passes, it becomes the returned diff and `metrics.attempts` is 2 with
+`metrics.repaired: true`. If the repair call fails or the diff still fails, the first result is
+returned with `metrics.attempts: 1` or `2` and `metrics.repaired: false`.
+
 ## Layout and warnings
 
 - Layout is checked on the final state, so two blocks can swap positions in one diff. Moving a

@@ -19,7 +19,7 @@ From left to right:
 | ---- | ------------ |
 | State icon | Colour shows what Runes is doing (see below) |
 | Version chip | Shows `vN live`. Click it to open the version history |
-| Request field | Type the change. `Cmd K` (`Ctrl K`) opens the bar and focuses it |
+| Request field | Type the change. `Cmd K` (`Ctrl K`) opens the bar and focuses it. The field clears on submit. `Cmd Enter` (`Ctrl Enter`) runs the request from anywhere on the page |
 | Run | Sends the request |
 | More | Opens the More menu. A dot shows the connection state |
 | Minimize | Collapses the bar to the Shuttle mark. Click the mark or press `Cmd K` to reopen |
@@ -59,8 +59,10 @@ The drawer can close itself after activation. **Auto-hide result** picks `Off`, 
 
 ## Versions and rollback
 
-The version chip opens the history, newest first. The current version has a `vN live` badge,
-the first carries `seed`, and every other version has a **Roll back** button.
+The version chip opens the **Versions of this app** sheet, newest first. The current version has
+a `vN live` badge, the first carries `seed`, and every other version has a **Roll back** button.
+When a version was created from a request, the sheet shows the original prompt in quotes under
+the summary; hover it to read the full text.
 
 Rollback is a true rollback: it restores the version you picked and discards every newer one.
 Rolling back to `v1` from `v2` leaves only `v1`; `v2` cannot be restored afterwards. If the
@@ -92,7 +94,8 @@ stop.
 - Recording shows a timer, level bars and **Listening**.
 - It stops by itself after 1.5 seconds of silence, once speech has started. **Stop** ends it
   sooner. **Cancel** or `Esc` discards it.
-- When the text arrives it is added to the field with a `Voice` badge. Edit it, then press Enter.
+- When the text arrives it is added to the field with a `Voice` badge and the field is focused.
+  Edit it, then press Enter.
 
 Transcription runs on the server: the browser posts audio to `POST /api/transcribe`, and the
 server forwards it to `<RUNES_STT_BASE_URL>/v1/audio/transcriptions` with
@@ -105,5 +108,6 @@ the endpoint you configure.
 | --- | ------ |
 | `Cmd K` or `Ctrl K` | Open the bar and focus the request field |
 | `Cmd Shift M` or `Ctrl Shift M` | Turn voice on and start recording; press again to stop |
-| `Enter` | Run the request |
+| `Enter` | Run the request from the request field |
+| `Cmd Enter` or `Ctrl Enter` | Run the request from anywhere on the page |
 | `Esc` | Cancel voice, or close More, a panel or the drawer |

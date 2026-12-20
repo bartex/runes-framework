@@ -33,10 +33,10 @@ Ids match `^[a-z][a-z0-9_]{0,63}$`. Colours are `#RRGGBB`. A diff holds 1 to 50 
 
 | Type | Needs | `config` keys |
 | ---- | ----- | ------------- |
-| `timeseries` | `metricKey` | `unit`, `threshold`, `color` |
+| `timeseries` | `metricKey` | `unit`, `threshold`, `color`, `assetIds` |
 | `kpi` | `metricKey` or `entityId` | `aggregate` (`count`, `latest`, `avg`, `sum`), `where`, `unit`, `color` |
 | `alarm_table` | `entityId` | `severityField`, `statusField` |
-| `entity_table` | `entityId` | `columns`, `sortBy` |
+| `entity_table` | `entityId` | `columns`, `sortBy`, `sortDirection` (`asc`, `desc`) |
 | `action_form` | `entityId` and `config.actionId` | `actionId`, `fields` |
 
 ## The Atomic Graph Diff
@@ -157,6 +157,8 @@ Guard types: `require_non_empty`, `forbid_when`, `numeric_compare`. See [Guards]
 ```
 
 `changes` names at least one of `title`, `entityId`, `metricKey`, `position`, `config`.
+`changes.config` merges key by key into the existing block config; keys you leave out keep their
+current values.
 
 ### 8. `remove_dashboard_block`
 

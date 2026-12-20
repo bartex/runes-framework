@@ -167,12 +167,12 @@ You click **Activate as v2**, or send the diff over HTTP:
 curl -s -X POST http://localhost:3000/api/graph/apply \
   -H 'content-type: application/json' \
   -b cookies.txt \
-  -d '{"diff": <the diff above>, "expectedVersion": 1}'
+  -d '{"diff": <the diff above>, "expectedVersion": 1, "prompt": "Add a Work Orders module linked to alarms, require a root cause before a work order can be closed, put it on the dashboard and in the side navigation."}'
 ```
 
 Inside one SQLite transaction the server:
 
-1. Appends version 2 with the new graph.
+1. Appends version 2 with the new graph, the diff and the prompt.
 2. Backfills any new field defaults into existing records (this diff adds no fields to existing
    entities).
 3. Deletes records of entities that no longer exist (none here).
@@ -240,8 +240,8 @@ diff again to create a new `v2`.
   `y: 13`.
 - The sidebar gets a **Work Orders** entry with a wrench icon and a badge counting open work
   orders.
-- The version chip in the bar reads `v2 live`. Open it to see `v1` and `v2` in the history
-  sheet.
+- The version chip in the bar reads `v2 live`. Open it to see `v1` and `v2` in the **Versions of
+  this app** sheet, with the request prompt under the `v2` summary.
 - Any half-written form on the page keeps its values. A notice flashes `v2 active · draft
   preserved`.
 - Opening a work order works. Closing it without a root cause returns `422 guard_violation`, and
