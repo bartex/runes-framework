@@ -22,6 +22,10 @@ Describe a change in one sentence. Runes keeps the whole app in a versioned JSON
 Runes-1 model returns one small diff, `verify()` checks it in-process, and the runtime applies it
 live as the next version. Open forms keep their drafts, and one click rolls back.
 
+<p align="center">
+  <img src="framework/docs/diagrams/in-the-browser.svg" width="740" alt="The Runes app in a browser: the RunesBar sends one sentence, Runes-1 answers with a typed diff, verify checks it, and the canvas redraws" />
+</p>
+
 ## Getting Started
 
 ```bash
@@ -48,8 +52,8 @@ model, serve Runes-1 with vLLM FP8 or set `FIREWORKS_API_KEY`. Full steps are in
 
 ## Runes-1 Model & Benchmarks
 
-Runes-1 is a fine-tune of `meta-models/Muse-Glimmer-30B` (Apache 2.0). It was trained with LoRA
-r=16 SFT, then out-of-distribution offline GRPO, and merged back into BF16 weights. The full
+Runes-1 is post-trained from `meta-models/Muse-Glimmer-30B` (Apache 2.0) with LoRA r=16 SFT,
+then out-of-distribution offline GRPO, and merged back into BF16 weights. The full
 checkpoint is public on Hugging Face:
 [bartdarebel/runes-1-30b](https://huggingface.co/bartdarebel/runes-1-30b). Training details are in
 [`model/MODEL_CARD.md`](model/MODEL_CARD.md).
@@ -80,8 +84,8 @@ from 36.9 s to 1.85 s and raises intent pass from 82.14% to 89.29%.
 ## Testing
 
 ```bash
-cd framework && npm test   # 303/303 tests
-cd model && uv run pytest  # 71/71 tests, includes TypeScript and Python prompt parity
+cd framework && npm test && npm run lint && npm run typecheck
+cd model && uv run pytest  # includes the TypeScript and Python prompt parity check
 ```
 
 ## Limits
