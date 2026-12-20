@@ -243,7 +243,7 @@ function Metric({ label, value }: { label: string; value: string }) {
 }
 
 const MOTION_EASE = "ease-[cubic-bezier(0.22,1,0.36,1)]";
-const COLLAPSE_DURATION = "duration-[450ms]";
+const COLLAPSE_DURATION = "duration-[650ms]";
 const IDLE_COLLAPSE_MS = 2000;
 const MILLISECONDS_PER_SECOND = 1000;
 
@@ -261,7 +261,7 @@ function Reveal({ open, children }: { open: boolean; children: ReactNode }) {
       inert={!open}
       aria-hidden={!open}
       className={cn(
-        "grid transition-[grid-template-rows,opacity,translate] duration-200 motion-reduce:transition-none",
+        "grid transition-[grid-template-rows,opacity,translate] duration-[350ms] motion-reduce:transition-none",
         MOTION_EASE,
         open ? "grid-rows-[1fr] translate-y-0 opacity-100" : "pointer-events-none",
         open ? "" : "grid-rows-[0fr] translate-y-1.5 opacity-0",
