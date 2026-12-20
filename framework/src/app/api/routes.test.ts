@@ -6,6 +6,7 @@ import { SESSION_COOKIE, SESSION_HEADER } from "@/lib/http/session";
 import { POST as runActionRoute } from "./actions/[actionId]/route";
 import { POST as compileRoute } from "./compile/route";
 import { POST as connectionTestRoute } from "./connection/test/route";
+import { POST as transcribeRoute } from "./transcribe/route";
 import { POST as ingestRoute } from "./ingest/route";
 import { POST as applyRoute } from "./graph/apply/route";
 import { POST as rollbackRoute } from "./graph/rollback/route";
@@ -329,5 +330,28 @@ describe("rollback over HTTP", () => {
 
     expect(nextApply.status).toBe(200);
     expect(nextBody.graph.version).toBe(2);
+  });
+});
+
+describe("transcribe over HTTP", () => {
+  afterEach(() => {
+    vi.unstubAllEnvs();
+  });
+
+  it("answers 503 stt_not_configured when RUNES_STT_BASE_URL is missing", async () => {
+    vi.stubEnv("RUNES_STT_BASE_URL", "");
+    const form = new FormData();
+    form.append("file", new File([new Uint8Array(4)], "speech.webm", { type: "audio/webm" }));
+
+    const response = await transcribeRoute(
+      new NextRequest(`${BASE_URL}/api/transcribe`, { method: "POST", body: form }),
+    );
+    const body = await response.json();
+
+    expect(response.status).toBe(503);
+    expect(body).toEqual({
+      error: "stt_not_configured",
+      message: "Voice transcription endpoint is not configured. Set RUNES_STT_BASE_URL.",
+    });
   });
 });

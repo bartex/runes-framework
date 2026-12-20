@@ -2,9 +2,12 @@ import { describe, expect, it, vi } from "vitest";
 import {
   AUTO_ACTIVATE_STORAGE_KEY,
   readAutoActivate,
+  readVoiceEnabled,
   setAutoActivatePreference,
   subscribeAutoActivate,
+  VOICE_ENABLED_STORAGE_KEY,
   writeAutoActivate,
+  writeVoiceEnabled,
   type StorageLike,
 } from "./preferences";
 
@@ -70,5 +73,33 @@ describe("auto-activate preference", () => {
     unsubscribe();
     setAutoActivatePreference(false);
     expect(listener).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("voice input preference", () => {
+  it("is off by default", () => {
+    expect(readVoiceEnabled(memoryStorage())).toBe(false);
+    expect(readVoiceEnabled(null)).toBe(false);
+  });
+
+  it("persists under runes:voice-enabled", () => {
+    const storage = memoryStorage();
+
+    writeVoiceEnabled(storage, true);
+
+    expect(VOICE_ENABLED_STORAGE_KEY).toBe("runes:voice-enabled");
+    expect(storage.setItem).toHaveBeenCalledWith("runes:voice-enabled", "true");
+    expect(readVoiceEnabled(storage)).toBe(true);
+
+    writeVoiceEnabled(storage, false);
+    expect(readVoiceEnabled(storage)).toBe(false);
+  });
+
+  it("does not share the auto-activate key", () => {
+    const storage = memoryStorage();
+
+    writeVoiceEnabled(storage, true);
+
+    expect(readAutoActivate(storage)).toBe(false);
   });
 });

@@ -13,7 +13,15 @@ import {
   RotateCcw,
   X,
 } from "lucide-react";
-import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useReducer,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from "react";
 import { Button } from "@/components/ui/button";
 import { COMPILE_PRESETS, missingPresetEntities } from "@/lib/compile/presets";
 import type { CompileResult, ModelSlot } from "@/lib/compile/types";
@@ -45,7 +53,21 @@ import {
   type RunMode,
   type ShuttleStatus,
 } from "@/lib/ui/runes-bar";
-import { createSpeechRecognizer, readTranscript, type SpeechRecognizerLike } from "@/lib/ui/speech";
+import { AudioCaptureError, startAudioCapture, type AudioCapture } from "@/lib/ui/audio-capture";
+import {
+  getVoiceEnabledSnapshot,
+  serverPreferenceSnapshot,
+  setVoiceEnabledPreference,
+  subscribePreferences,
+} from "@/lib/ui/preferences";
+import {
+  captureFailureMessage,
+  isMacPlatform,
+  isVoiceShortcut,
+  requestTranscription,
+  VOICE_NOTICE_TIMEOUT_MS,
+  voiceShortcutLabel,
+} from "@/lib/ui/voice";
 import { humanize } from "@/lib/ui/theme";
 import { ShuttleMark } from "./ShuttleMark";
 
@@ -54,6 +76,28 @@ const CMD_KEY = "k";
 const LEVEL_STEPS = 12;
 const LEVEL_INTERVAL_MS = 120;
 const TICK_MS = 1000;
+const SERVER_SHORTCUT_LABEL = "⌘⇧M";
+const EMPTY_SPEECH_NOTICE = "Voice input could not capture speech. Type the request instead.";
+
+function currentPlatform(): string {
+  if (typeof navigator === "undefined") {
+    return "";
+  }
+
+  return `${navigator.platform} ${navigator.userAgent}`;
+}
+
+function subscribeNothing(): () => void {
+  return () => undefined;
+}
+
+function clientShortcutLabel(): string {
+  return voiceShortcutLabel(isMacPlatform(currentPlatform()));
+}
+
+function serverShortcutLabel(): string {
+  return SERVER_SHORTCUT_LABEL;
+}
 
 export type CompileModeView = "live" | "preset";
 
@@ -240,13 +284,25 @@ export function RunesBar({
   const [pendingRollback, setPendingRollback] = useState<RollbackImpact | null>(null);
   const [resetConfirm, setResetConfirm] = useState(false);
   const [focused, setFocused] = useState(false);
-  const [voiceEnabled, setVoiceEnabled] = useState(true);
+  const voiceEnabled = useSyncExternalStore(
+    subscribePreferences,
+    getVoiceEnabledSnapshot,
+    serverPreferenceSnapshot,
+  );
+  const shortcutLabel = useSyncExternalStore(
+    subscribeNothing,
+    clientShortcutLabel,
+    serverShortcutLabel,
+  );
   const [voice, dispatchVoice] = useReducer(voiceReducer, VOICE_INITIAL);
   const [voiceNotice, setVoiceNotice] = useState<string | null>(null);
   const [levels, setLevels] = useState<number[]>(() => voiceLevels(0));
   const inputRef = useRef<HTMLInputElement>(null);
-  const recognizerRef = useRef<SpeechRecognizerLike | null>(null);
-  const transcriptRef = useRef("");
+  const rootRef = useRef<HTMLDivElement>(null);
+  const captureRef = useRef<AudioCapture | null>(null);
+  const voiceRunRef = useRef(0);
+  const startingRef = useRef(false);
+  const shortcutRef = useRef<() => void>(() => undefined);
 
   const sheet = panel.sheet;
   const moreOpen = panel.moreOpen;
@@ -320,24 +376,80 @@ export function RunesBar({
   );
 
   const cancelVoice = useCallback(() => {
-    const recognizer = recognizerRef.current;
-    recognizerRef.current = null;
-    transcriptRef.current = "";
+    const capture = captureRef.current;
+    captureRef.current = null;
+    voiceRunRef.current += 1;
 
-    if (recognizer !== null) {
-      recognizer.onresult = null;
-      recognizer.onend = null;
-      recognizer.onerror = null;
-
-      try {
-        recognizer.abort();
-      } catch {
-        recognizerRef.current = null;
-      }
+    if (capture !== null) {
+      capture.cancel();
     }
 
     dispatchVoice({ type: "cancel" });
     setVoiceNotice(null);
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      const capture = captureRef.current;
+      captureRef.current = null;
+
+      if (capture !== null) {
+        capture.cancel();
+      }
+    };
+  }, []);
+
+  useEffect(() => {
+    if (voiceNotice === null) {
+      return;
+    }
+
+    const timer = window.setTimeout(() => setVoiceNotice(null), VOICE_NOTICE_TIMEOUT_MS);
+
+    return () => window.clearTimeout(timer);
+  }, [voiceNotice]);
+
+  useEffect(() => {
+    if (!panel.moreOpen && panel.sheet === "none") {
+      return;
+    }
+
+    const onPointerDown = (event: PointerEvent) => {
+      const root = rootRef.current;
+
+      if (root === null) {
+        return;
+      }
+
+      if (root.contains(event.target as Node)) {
+        return;
+      }
+
+      dispatchPanel({ type: "dismiss" });
+      setPendingRollback(null);
+      setResetConfirm(false);
+    };
+
+    document.addEventListener("pointerdown", onPointerDown);
+
+    return () => document.removeEventListener("pointerdown", onPointerDown);
+  }, [panel.moreOpen, panel.sheet]);
+
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      const isMac = isMacPlatform(currentPlatform());
+
+      if (!isVoiceShortcut(event, isMac)) {
+        return;
+      }
+
+      event.preventDefault();
+      shortcutRef.current();
+    };
+
+    window.addEventListener("keydown", onKeyDown);
+
+    return () => window.removeEventListener("keydown", onKeyDown);
   }, []);
 
   useEffect(() => {
@@ -396,7 +508,14 @@ export function RunesBar({
     const timer = window.setInterval(() => dispatchVoice({ type: "tick" }), TICK_MS);
     const levelsTimer = window.setInterval(() => {
       step += 1;
-      setLevels(voiceLevels(step));
+      const level = captureRef.current?.readLevel() ?? null;
+
+      if (level === null) {
+        setLevels(voiceLevels(step));
+        return;
+      }
+
+      setLevels((current) => [...current.slice(1), Math.max(0.15, level)]);
     }, LEVEL_INTERVAL_MS);
 
     return () => {
@@ -436,80 +555,116 @@ export function RunesBar({
     setPendingRollback(null);
   }
 
-  function startVoice() {
+  async function startVoice() {
     setVoiceNotice(null);
     closeOverlays();
-    const recognizer = createSpeechRecognizer();
 
-    if (recognizer === null) {
-      setVoiceNotice(
-        "Voice input needs a browser with speech recognition. Type the request instead.",
-      );
+    if (voiceBusy || startingRef.current) {
       return;
     }
 
-    recognizerRef.current = recognizer;
-    transcriptRef.current = "";
-
-    recognizer.onresult = (event) => {
-      transcriptRef.current = readTranscript(event);
-    };
-    recognizer.onerror = () => {
-      transcriptRef.current = "";
-    };
-    recognizer.onend = () => {
-      const text = transcriptRef.current.trim();
-      transcriptRef.current = "";
-      recognizerRef.current = null;
-
-      if (text.length === 0) {
-        dispatchVoice({ type: "cancel" });
-        setVoiceNotice("Voice input could not capture speech. Type the request instead.");
-        return;
-      }
-
-      dispatchVoice({ type: "stop" });
-      dispatchVoice({ type: "transcribed", text });
-      setPrompt((current) => {
-        const existing = current.trim();
-
-        return existing.length > 0 ? `${existing} ${text}` : text;
-      });
-      setPresetId(undefined);
-      inputRef.current?.focus();
-    };
+    startingRef.current = true;
+    const runId = voiceRunRef.current + 1;
+    voiceRunRef.current = runId;
+    let capture: AudioCapture;
 
     try {
-      recognizer.start();
-    } catch {
-      recognizerRef.current = null;
-      setVoiceNotice("Voice input could not start. Type the request instead.");
+      capture = await startAudioCapture();
+    } catch (error) {
+      const kind = error instanceof AudioCaptureError ? error.kind : "failed";
+      setVoiceNotice(captureFailureMessage(kind));
+      return;
+    } finally {
+      startingRef.current = false;
+    }
+
+    if (voiceRunRef.current !== runId) {
+      capture.cancel();
       return;
     }
 
+    captureRef.current = capture;
+    setLevels(voiceLevels(0));
     dispatchVoice({ type: "start" });
   }
 
-  function stopVoice() {
-    const recognizer = recognizerRef.current;
+  async function stopVoice() {
+    const capture = captureRef.current;
+    captureRef.current = null;
 
-    if (recognizer === null) {
+    if (capture === null) {
       dispatchVoice({ type: "cancel" });
-      setVoiceNotice(
-        "Voice input needs a browser with speech recognition. Type the request instead.",
-      );
       return;
     }
 
     dispatchVoice({ type: "stop" });
+    const runId = voiceRunRef.current + 1;
+    voiceRunRef.current = runId;
+    const audio = await capture.stop();
 
-    try {
-      recognizer.stop();
-    } catch {
-      recognizerRef.current = null;
-      dispatchVoice({ type: "cancel" });
+    if (voiceRunRef.current !== runId) {
+      return;
     }
+
+    if (audio.size === 0) {
+      dispatchVoice({ type: "cancel" });
+      setVoiceNotice(EMPTY_SPEECH_NOTICE);
+      return;
+    }
+
+    const result = await requestTranscription(audio, capture.mimeType);
+
+    if (voiceRunRef.current !== runId) {
+      return;
+    }
+
+    if (!result.ok) {
+      dispatchVoice({ type: "cancel" });
+      setVoiceNotice(result.message);
+      return;
+    }
+
+    const text = result.text;
+    dispatchVoice({ type: "transcribed", text });
+    setPrompt((current) => {
+      const existing = current.trim();
+
+      return existing.length > 0 ? `${existing} ${text}` : text;
+    });
+    setPresetId(undefined);
+    inputRef.current?.focus();
   }
+
+  function handleVoiceShortcut() {
+    if (voice.phase === "recording") {
+      void stopVoice();
+      return;
+    }
+
+    if (voice.phase === "transcribing") {
+      return;
+    }
+
+    if (!voiceEnabled) {
+      setVoiceEnabledPreference(true);
+    }
+
+    void startVoice();
+  }
+
+  function toggleVoiceEnabled() {
+    const next = !voiceEnabled;
+
+    if (!next && voiceBusy) {
+      cancelVoice();
+    }
+
+    setVoiceEnabledPreference(next);
+  }
+
+  useEffect(() => {
+    shortcutRef.current = handleVoiceShortcut;
+  });
 
   function chooseIdea(presetPrompt: string, preset: string) {
     setPrompt(presetPrompt);
@@ -574,7 +729,7 @@ export function RunesBar({
       className="pointer-events-none fixed inset-x-0 bottom-4 z-30 flex justify-center px-4"
       data-rune-ignore-inspect=""
     >
-      <div className="pointer-events-auto w-full max-w-[880px]">
+      <div ref={rootRef} className="pointer-events-auto w-full max-w-[880px]">
         {sheet === "connection" ? (
           <section aria-label="Connection" className={panelClass("p-4")}>
             <div className="mb-2 flex items-center justify-between gap-3">
@@ -1050,15 +1205,15 @@ export function RunesBar({
 
               <div className="flex items-center justify-between gap-3 rounded-[7px] px-1.5 py-1.5">
                 <div>
-                  <p className="text-[13px] font-semibold">Voice input</p>
+                  <p className="text-[13px] font-semibold">Voice input (English)</p>
                   <p className="text-xs text-[var(--brand-muted)]">
-                    Show the microphone in the request field.
+                    Whisper STT · {shortcutLabel} to toggle &amp; speak
                   </p>
                 </div>
                 <Toggle
                   checked={voiceEnabled}
-                  onChange={() => setVoiceEnabled((current) => !current)}
-                  label="Voice input"
+                  onChange={toggleVoiceEnabled}
+                  label="Voice input (English)"
                 />
               </div>
 
@@ -1203,7 +1358,12 @@ export function RunesBar({
                   ))}
                 </span>
                 <span className="flex-1 truncate text-xs text-[var(--brand-muted)]">Listening</span>
-                <button type="button" className="btn btn--ghost btn--sm h-6" onClick={stopVoice}>
+                <button
+                  type="button"
+                  className="btn btn--ghost btn--sm h-6"
+                  title={`Stop and transcribe · ${shortcutLabel}`}
+                  onClick={() => void stopVoice()}
+                >
                   Stop
                 </button>
                 <button type="button" className="btn btn--quiet btn--sm h-6" onClick={cancelVoice}>
@@ -1216,7 +1376,7 @@ export function RunesBar({
               <>
                 <Loader2 size={14} className="animate-spin text-[var(--brand-deep)]" />
                 <span className="flex-1 truncate text-xs text-[var(--brand-muted)]">
-                  Transcribing the speech to text
+                  Transcribing...
                 </span>
                 <button type="button" className="btn btn--quiet btn--sm h-6" onClick={cancelVoice}>
                   Cancel
@@ -1248,7 +1408,10 @@ export function RunesBar({
                   }
                   disabled={compiling}
                   className="min-w-0 flex-1 bg-transparent text-[13px] text-[var(--brand-ink)] outline-none placeholder:text-[var(--brand-muted)]"
-                  onFocus={() => setFocused(true)}
+                  onFocus={() => {
+                    setFocused(true);
+                    setVoiceNotice(null);
+                  }}
                   onBlur={() => setFocused(false)}
                   onChange={(event) => {
                     setPrompt(event.target.value);
@@ -1279,14 +1442,14 @@ export function RunesBar({
                   <button
                     type="button"
                     aria-label="Voice input"
-                    title="Voice input"
+                    title={`Voice input (English) · ${shortcutLabel}`}
                     className={[
                       "inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-[6px]",
                       voice.phase === "review"
                         ? "bg-[var(--brand-accent-soft)] text-[var(--brand-deep)]"
                         : "text-[var(--brand-muted)] hover:bg-[var(--brand-hover)] hover:text-[var(--brand-ink)]",
                     ].join(" ")}
-                    onClick={startVoice}
+                    onClick={() => void startVoice()}
                   >
                     <Mic size={14} />
                   </button>
@@ -1340,12 +1503,20 @@ export function RunesBar({
         </div>
 
         {voiceNotice === null ? null : (
-          <p
+          <div
             role="status"
-            className="mt-1.5 rounded-[7px] border border-[var(--brand-line)] bg-[var(--brand-surface)] px-2.5 py-1.5 text-xs text-[var(--brand-ink)]"
+            className="mt-1.5 flex items-start gap-2 rounded-[7px] border border-[var(--brand-line)] bg-[var(--brand-surface)] py-1.5 pr-1 pl-2.5 text-xs text-[var(--brand-ink)]"
           >
-            {voiceNotice}
-          </p>
+            <span className="flex-1">{voiceNotice}</span>
+            <button
+              type="button"
+              aria-label="Dismiss voice notice"
+              className="btn btn--quiet btn--sm h-5 px-1"
+              onClick={() => setVoiceNotice(null)}
+            >
+              <X size={12} />
+            </button>
+          </div>
         )}
       </div>
     </div>
