@@ -10,52 +10,7 @@ version and discards newer ones.
 
 ## The flow
 
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 760 700" width="760" role="img" aria-label="How one change flows: user request, live context, inspect snapshot, Runes-1 model, Atomic Graph Diff, verify, atomic apply as a new version, one-click rollback" style="max-width:100%;height:auto">
-<defs>
-<marker id="flow-green" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M1 1 9 5 1 9Z" fill="#14532D"/></marker>
-<marker id="flow-sage" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M1 1 9 5 1 9Z" fill="#7FAE92"/></marker>
-</defs>
-<rect x="0" y="0" width="760" height="700" rx="12" fill="#F1F2EF"/>
-<rect x="110" y="24" width="360" height="60" rx="12" fill="#FFFFFF" stroke="#DCE0DA" stroke-width="1"/>
-<text x="126" y="44" font-family="Geist, system-ui, sans-serif" font-size="11" fill="#5A625C">user request</text>
-<text x="126" y="66" font-family="Geist, system-ui, sans-serif" font-size="13" fill="#0B0F0D">one sentence in the bar at the bottom</text>
-<rect x="110" y="116" width="360" height="80" rx="12" fill="#FFFFFF" stroke="#DCE0DA" stroke-width="1"/>
-<text x="126" y="136" font-family="Geist, system-ui, sans-serif" font-size="11" fill="#5A625C">live context</text>
-<text x="126" y="158" font-family="Geist, system-ui, sans-serif" font-size="13" fill="#0B0F0D">live DOM tree + 12-column canvas</text>
-<text x="126" y="178" font-family="Geist, system-ui, sans-serif" font-size="13" fill="#0B0F0D">live telemetry: latest metric values</text>
-<rect x="110" y="228" width="360" height="60" rx="12" fill="#FFFFFF" stroke="#DCE0DA" stroke-width="1"/>
-<text x="126" y="248" font-family="'Geist Mono', ui-monospace, monospace" font-size="12" fill="#0B0F0D">inspect()</text>
-<text x="126" y="270" font-family="Geist, system-ui, sans-serif" font-size="13" fill="#0B0F0D">compact snapshot of the graph + metrics_live</text>
-<rect x="110" y="320" width="360" height="60" rx="12" fill="#FFFFFF" stroke="#DCE0DA" stroke-width="1"/>
-<text x="126" y="340" font-family="Geist, system-ui, sans-serif" font-size="12" fill="#0B0F0D">Runes-1 model</text>
-<text x="126" y="362" font-family="Geist, system-ui, sans-serif" font-size="13" fill="#0B0F0D">returns one Atomic Graph Diff (JSON)</text>
-<rect x="110" y="412" width="360" height="60" rx="12" fill="#FFFFFF" stroke="#14532D" stroke-width="1.2"/>
-<text x="126" y="432" font-family="'Geist Mono', ui-monospace, monospace" font-size="12" fill="#0B0F0D">verify()</text>
-<text x="126" y="454" font-family="Geist, system-ui, sans-serif" font-size="13" fill="#0B0F0D">11 deterministic checks, in process, no model</text>
-<rect x="530" y="408" width="200" height="76" rx="12" fill="#FFFFFF" stroke="#DCE0DA" stroke-width="1"/>
-<text x="546" y="428" font-family="Geist, system-ui, sans-serif" font-size="12" fill="#0B0F0D">named failure</text>
-<text x="546" y="448" font-family="Geist, system-ui, sans-serif" font-size="11" fill="#0B0F0D">check + code + op index</text>
-<text x="546" y="466" font-family="Geist, system-ui, sans-serif" font-size="11" fill="#5A625C">graph and data unchanged</text>
-<rect x="110" y="504" width="360" height="72" rx="12" fill="#FFFFFF" stroke="#DCE0DA" stroke-width="1"/>
-<text x="126" y="526" font-family="Geist, system-ui, sans-serif" font-size="12" fill="#0B0F0D">atomic apply as <tspan font-family="'Geist Mono', ui-monospace, monospace">vN+1</tspan></text>
-<text x="126" y="548" font-family="Geist, system-ui, sans-serif" font-size="13" fill="#0B0F0D">one SQLite transaction, defaults backfilled</text>
-<text x="126" y="566" font-family="Geist, system-ui, sans-serif" font-size="13" fill="#0B0F0D">open form drafts kept</text>
-<rect x="110" y="608" width="360" height="60" rx="12" fill="#FFFFFF" stroke="#DCE0DA" stroke-width="1"/>
-<text x="126" y="630" font-family="Geist, system-ui, sans-serif" font-size="12" fill="#0B0F0D">one-click rollback</text>
-<text x="126" y="650" font-family="Geist, system-ui, sans-serif" font-size="13" fill="#0B0F0D">restores <tspan font-family="'Geist Mono', ui-monospace, monospace">vN</tspan> and discards newer versions</text>
-<path d="M290 84 V112" fill="none" stroke="#14532D" stroke-width="1.8" marker-end="url(#flow-green)"/>
-<path d="M290 196 V224" fill="none" stroke="#14532D" stroke-width="1.8" marker-end="url(#flow-green)"/>
-<path d="M290 288 V316" fill="none" stroke="#14532D" stroke-width="1.8" marker-end="url(#flow-green)"/>
-<path d="M290 380 V408" fill="none" stroke="#14532D" stroke-width="1.8" marker-end="url(#flow-green)"/>
-<path d="M290 472 V500" fill="none" stroke="#14532D" stroke-width="1.8" marker-end="url(#flow-green)"/>
-<path d="M290 576 V604" fill="none" stroke="#14532D" stroke-width="1.8" marker-end="url(#flow-green)"/>
-<text x="300" y="492" font-family="Geist, system-ui, sans-serif" font-size="11" fill="#5A625C">pass</text>
-<path d="M470 442 H526" fill="none" stroke="#7FAE92" stroke-width="1.8" marker-end="url(#flow-sage)"/>
-<text x="484" y="434" font-family="Geist, system-ui, sans-serif" font-size="11" fill="#5A625C">fail</text>
-<path d="M630 408 V54 H474" fill="none" stroke="#7FAE92" stroke-width="1.6" stroke-dasharray="5 4" marker-end="url(#flow-sage)"/>
-<text x="638" y="232" font-family="Geist, system-ui, sans-serif" font-size="11" fill="#5A625C">fix the</text>
-<text x="638" y="246" font-family="Geist, system-ui, sans-serif" font-size="11" fill="#5A625C">request</text>
-</svg>
+![How Runes works](../diagrams/how-it-works.svg)
 
 ## Next
 

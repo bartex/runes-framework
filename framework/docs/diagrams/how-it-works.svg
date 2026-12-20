@@ -1,0 +1,100 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1006 400" width="1006" height="400" role="img" aria-label="One sentence in the bar goes to Runes-1 30B, which returns one JSON diff. verify() runs 11 deterministic checks in-process. On pass the app and SQLite update to vN+1 and open forms are kept. On fail, a named failure returns once to the model for a repair retry. Rollback restores vN and drops newer versions.">
+<style>
+  text { font-family: "IBM Plex Sans", "Geist", -apple-system, "Segoe UI", sans-serif; }
+  .m { font-family: "IBM Plex Mono", "SF Mono", ui-monospace, Menlo, monospace; }
+</style>
+<defs>
+  <marker id="hiw-arrow" viewBox="0 0 12 12" refX="10.5" refY="6" markerWidth="12" markerHeight="12" markerUnits="userSpaceOnUse" orient="auto-start-reverse">
+    <path d="M2 1.5L10.5 6L2 10.5" fill="none" stroke="#1d2026" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+  </marker>
+</defs>
+<rect width="1006" height="400" fill="#ffffff"/>
+
+<text class="m" x="0" y="16" font-size="12.5" font-weight="600" fill="#6b7280" text-anchor="start" letter-spacing="1.3">ONE SENTENCE TO LIVE APP</text>
+
+<rect x="0" y="32" width="200" height="150" rx="14" fill="#ffffff" stroke="#1d2026" stroke-width="1.8"/>
+<g transform="translate(87 53) scale(1.083)" fill="none" stroke="#1d2026" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+  <path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3z"/>
+  <path d="M19 10v2a7 7 0 0 1-14 0v-2"/>
+  <path d="M12 19v3"/>
+</g>
+<text class="m" x="100" y="108" font-size="15.5" font-weight="600" fill="#1d2026" text-anchor="middle" letter-spacing="1.5">VOICE OR TEXT</text>
+<text x="100" y="134" font-size="15.5" font-weight="400" fill="#4a5160" text-anchor="middle">speak or type</text>
+<text x="100" y="155" font-size="15.5" font-weight="400" fill="#4a5160" text-anchor="middle">one sentence</text>
+
+<rect x="266" y="32" width="200" height="150" rx="14" fill="#e9f3ed" stroke="#1d2026" stroke-width="1.8"/>
+<g transform="translate(353 53) scale(1.083)" fill="none" stroke="#1d2026" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+  <path d="M12 8V4H8"/>
+  <rect width="16" height="12" x="4" y="8" rx="2"/>
+  <path d="M2 14h2M20 14h2M15 13v2M9 13v2"/>
+</g>
+<text class="m" x="366" y="108" font-size="15.5" font-weight="600" fill="#1d2026" text-anchor="middle" letter-spacing="1.5">RUNES-1 30B</text>
+<text x="366" y="134" font-size="15.5" font-weight="400" fill="#4a5160" text-anchor="middle">writes one JSON diff</text>
+<text x="366" y="155" font-size="15.5" font-weight="400" fill="#4a5160" text-anchor="middle">no code, no deploy</text>
+
+<rect x="532" y="32" width="200" height="150" rx="14" fill="#ffffff" stroke="#1d2026" stroke-width="1.8"/>
+<g transform="translate(619 53) scale(1.083)" fill="none" stroke="#1d2026" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+  <path d="M12 3l7 3v6c0 4.5-3 7.5-7 9-4-1.5-7-4.5-7-9V6z"/>
+  <path d="M9 12l2 2 4-4"/>
+</g>
+<text class="m" x="632" y="108" font-size="15.5" font-weight="600" fill="#1d2026" text-anchor="middle" letter-spacing="1.5">VERIFY</text>
+<text x="632" y="134" font-size="15.5" font-weight="400" fill="#4a5160" text-anchor="middle">11 checks in-process</text>
+<text x="632" y="155" font-size="15.5" font-weight="400" fill="#4a5160" text-anchor="middle">no model involved</text>
+
+<rect x="798" y="32" width="200" height="150" rx="14" fill="#e9f3ed" stroke="#1d2026" stroke-width="1.8"/>
+<g transform="translate(885 53) scale(1.083)" fill="none" stroke="#1d2026" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+  <ellipse cx="12" cy="5" rx="9" ry="3"/>
+  <path d="M3 5v14a9 3 0 0 0 18 0V5"/>
+  <path d="M3 12a9 3 0 0 0 18 0"/>
+</g>
+<text class="m" x="898" y="108" font-size="15.5" font-weight="600" fill="#1d2026" text-anchor="middle" letter-spacing="1.5">APP + SQLITE</text>
+<text x="898" y="134" font-size="15.5" font-weight="400" fill="#4a5160" text-anchor="middle">vN+1 live at once</text>
+<text x="898" y="155" font-size="15.5" font-weight="400" fill="#4a5160" text-anchor="middle">open forms kept</text>
+
+<path d="M206 107H260" fill="none" stroke="#1d2026" stroke-width="1.6" marker-end="url(#hiw-arrow)"/>
+<text class="m" x="233" y="96" font-size="12.5" font-weight="600" fill="#1d2026" text-anchor="middle" letter-spacing="1.3">REQUEST</text>
+<path d="M472 107H526" fill="none" stroke="#1d2026" stroke-width="1.6" marker-end="url(#hiw-arrow)"/>
+<text class="m" x="499" y="96" font-size="12.5" font-weight="600" fill="#1d2026" text-anchor="middle" letter-spacing="1.3">DIFF</text>
+<path d="M738 107H792" fill="none" stroke="#1d2026" stroke-width="1.6" marker-end="url(#hiw-arrow)"/>
+<text class="m" x="765" y="96" font-size="12.5" font-weight="600" fill="#1d2026" text-anchor="middle" letter-spacing="1.3">PASS</text>
+
+<text class="m" x="0" y="222" font-size="12.5" font-weight="600" fill="#6b7280" text-anchor="start" letter-spacing="1.3">FAIL LOOP AND ROLLBACK</text>
+
+<rect x="266" y="242" width="200" height="150" rx="14" fill="#ffffff" stroke="#1d2026" stroke-width="1.8"/>
+<g transform="translate(353 263) scale(1.083)" fill="none" stroke="#1d2026" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+  <path d="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8"/>
+  <path d="M21 3v5h-5"/>
+  <path d="M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16"/>
+  <path d="M8 16H3v5"/>
+</g>
+<text class="m" x="366" y="318" font-size="15.5" font-weight="600" fill="#1d2026" text-anchor="middle" letter-spacing="1.5">REPAIR RETRY</text>
+<text x="366" y="344" font-size="15.5" font-weight="400" fill="#4a5160" text-anchor="middle">failed checks go</text>
+<text x="366" y="365" font-size="15.5" font-weight="400" fill="#4a5160" text-anchor="middle">back to the model</text>
+
+<rect x="532" y="242" width="200" height="150" rx="14" fill="#ffffff" stroke="#1d2026" stroke-width="1.8" stroke-dasharray="7 6"/>
+<g transform="translate(619 263) scale(1.083)" fill="none" stroke="#1d2026" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+  <path d="M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z"/>
+  <path d="M12 9v4M12 17h.01"/>
+</g>
+<text class="m" x="632" y="318" font-size="15.5" font-weight="600" fill="#1d2026" text-anchor="middle" letter-spacing="1.5">NAMED FAILURE</text>
+<text x="632" y="344" font-size="15.5" font-weight="400" fill="#4a5160" text-anchor="middle">check, code, op index</text>
+<text x="632" y="365" font-size="15.5" font-weight="400" fill="#4a5160" text-anchor="middle">graph stays unchanged</text>
+
+<rect x="798" y="242" width="200" height="150" rx="14" fill="#e9f3ed" stroke="#1d2026" stroke-width="1.8"/>
+<g transform="translate(885 263) scale(1.083)" fill="none" stroke="#1d2026" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+  <path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/>
+  <path d="M3 3v5h5"/>
+</g>
+<text class="m" x="898" y="318" font-size="15.5" font-weight="600" fill="#1d2026" text-anchor="middle" letter-spacing="1.5">ROLLBACK</text>
+<text x="898" y="344" font-size="15.5" font-weight="400" fill="#4a5160" text-anchor="middle">restores vN and</text>
+<text x="898" y="365" font-size="15.5" font-weight="400" fill="#4a5160" text-anchor="middle">drops newer versions</text>
+
+<path d="M632 182V236" fill="none" stroke="#1d2026" stroke-width="1.6" marker-end="url(#hiw-arrow)"/>
+<text class="m" x="644" y="213" font-size="12.5" font-weight="600" fill="#1d2026" text-anchor="start" letter-spacing="1.3">FAIL</text>
+<path d="M526 317H472" fill="none" stroke="#1d2026" stroke-width="1.6" marker-end="url(#hiw-arrow)"/>
+<text class="m" x="499" y="306" font-size="12.5" font-weight="600" fill="#1d2026" text-anchor="middle" letter-spacing="1.3">REPAIR</text>
+<path d="M366 236V188" fill="none" stroke="#1d2026" stroke-width="1.6" marker-end="url(#hiw-arrow)"/>
+<text class="m" x="378" y="213" font-size="12.5" font-weight="600" fill="#1d2026" text-anchor="start" letter-spacing="1.3">RETRY</text>
+<path d="M898 182V236" fill="none" stroke="#1d2026" stroke-width="1.6" marker-end="url(#hiw-arrow)"/>
+<text class="m" x="910" y="213" font-size="12.5" font-weight="600" fill="#1d2026" text-anchor="start" letter-spacing="1.3">UNDO</text>
+</svg>

@@ -1,0 +1,90 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1006 392" width="1006" height="392" role="img" aria-label="Three data sources (SQLite, in-memory MemoryDataSource, and external POST /api/ingest) all feed one RunesDataSource interface with five synchronous methods. The interface powers the live charts, KPIs and tables, and inspect() puts the latest metrics_live values into the model prompt.">
+<style>
+  text { font-family: "IBM Plex Sans", "Geist", -apple-system, "Segoe UI", sans-serif; }
+  .m { font-family: "IBM Plex Mono", "SF Mono", ui-monospace, Menlo, monospace; }
+</style>
+<defs>
+  <marker id="ds-arrow" viewBox="0 0 12 12" refX="10.5" refY="6" markerWidth="12" markerHeight="12" markerUnits="userSpaceOnUse" orient="auto-start-reverse">
+    <path d="M2 1.5L10.5 6L2 10.5" fill="none" stroke="#1d2026" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+  </marker>
+</defs>
+<rect width="1006" height="392" fill="#ffffff"/>
+
+<text class="m" x="0" y="16" font-size="12.5" font-weight="600" fill="#6b7280" text-anchor="start" letter-spacing="1.3">YOUR DATA</text>
+<text class="m" x="360" y="16" font-size="12.5" font-weight="600" fill="#6b7280" text-anchor="start" letter-spacing="1.3">ONE INTERFACE</text>
+<text class="m" x="720" y="16" font-size="12.5" font-weight="600" fill="#6b7280" text-anchor="start" letter-spacing="1.3">ON SCREEN AND IN PROMPT</text>
+
+<rect x="0" y="32" width="280" height="84" rx="14" fill="#ffffff" stroke="#1d2026" stroke-width="1.8"/>
+<g transform="translate(19 62) scale(0.917)" fill="none" stroke="#1d2026" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+  <ellipse cx="12" cy="5" rx="9" ry="3"/>
+  <path d="M3 5v14a9 3 0 0 0 18 0V5"/>
+  <path d="M3 12a9 3 0 0 0 18 0"/>
+</g>
+<text class="m" x="52" y="70" font-size="14.5" font-weight="600" fill="#1d2026" text-anchor="start" letter-spacing="1.3">SQLITE</text>
+<text x="52" y="94" font-size="14" font-weight="400" fill="#4a5160" text-anchor="start">per-session SQLite store</text>
+
+<rect x="0" y="128" width="280" height="84" rx="14" fill="#ffffff" stroke="#1d2026" stroke-width="1.8"/>
+<g transform="translate(19 158) scale(0.917)" fill="none" stroke="#1d2026" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+  <path d="M21 8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"/>
+  <path d="m3.3 7 8.7 5 8.7-5M12 22V12"/>
+</g>
+<text class="m" x="52" y="166" font-size="14.5" font-weight="600" fill="#1d2026" text-anchor="start" letter-spacing="1.3">IN-MEMORY</text>
+<text x="52" y="190" font-size="14" font-weight="400" fill="#4a5160" text-anchor="start">MemoryDataSource, no DB</text>
+
+<rect x="0" y="224" width="280" height="84" rx="14" fill="#ffffff" stroke="#1d2026" stroke-width="1.8"/>
+<g transform="translate(19 254) scale(0.917)" fill="none" stroke="#1d2026" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+  <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/>
+  <path d="m17 8-5-5-5 5M12 3v12"/>
+</g>
+<text class="m" x="52" y="262" font-size="14.5" font-weight="600" fill="#1d2026" text-anchor="start" letter-spacing="1.3">POST /API/INGEST</text>
+<text x="52" y="286" font-size="14" font-weight="400" fill="#4a5160" text-anchor="start">external data over HTTP</text>
+
+<rect x="360" y="32" width="280" height="276" rx="14" fill="#e9f3ed" stroke="#1d2026" stroke-width="1.8"/>
+<g transform="translate(379 45) scale(0.917)" fill="none" stroke="#1d2026" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+  <path d="M12 22v-5M9 8V2M15 8V2"/>
+  <path d="M18 8v5a6 6 0 0 1-12 0V8z"/>
+</g>
+<text class="m" x="412" y="64" font-size="14.5" font-weight="600" fill="#1d2026" text-anchor="start" letter-spacing="1.5">RUNESDATASOURCE</text>
+<path d="M360 80H640" stroke="#cfd4db" stroke-width="1.3"/>
+<text class="m" x="382" y="116" font-size="12.5" fill="#1d2026" text-anchor="start">listRecords(entityId?)</text>
+<text class="m" x="382" y="140" font-size="12.5" fill="#1d2026" text-anchor="start">getRecord(id)</text>
+<text class="m" x="382" y="164" font-size="12.5" fill="#1d2026" text-anchor="start">upsertRecord(record)</text>
+<text class="m" x="382" y="188" font-size="12.5" fill="#1d2026" text-anchor="start">listTelemetry(metricKey?)</text>
+<text class="m" x="382" y="212" font-size="12.5" fill="#1d2026" text-anchor="start">listMetricKeys()</text>
+<text x="382" y="262" font-size="14" font-weight="400" fill="#4a5160" text-anchor="start">five synchronous methods</text>
+
+<rect x="720" y="32" width="280" height="276" rx="14" fill="#ffffff" stroke="#1d2026" stroke-width="1.8"/>
+<g transform="translate(739 45) scale(0.917)" fill="none" stroke="#1d2026" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+  <rect width="7" height="9" x="3" y="3" rx="1"/>
+  <rect width="7" height="5" x="14" y="3" rx="1"/>
+  <rect width="7" height="9" x="14" y="12" rx="1"/>
+  <rect width="7" height="5" x="3" y="16" rx="1"/>
+</g>
+<text class="m" x="772" y="64" font-size="14.5" font-weight="600" fill="#1d2026" text-anchor="start" letter-spacing="1.5">LIVE APP</text>
+<path d="M720 80H1000" stroke="#cfd4db" stroke-width="1.3"/>
+<text class="m" x="742" y="116" font-size="12.5" fill="#6b7280" text-anchor="start">charts</text>
+<text class="m" x="838" y="116" font-size="12.5" fill="#1d2026" text-anchor="start">timeseries</text>
+<text class="m" x="742" y="140" font-size="12.5" fill="#6b7280" text-anchor="start">kpis</text>
+<text class="m" x="838" y="140" font-size="12.5" fill="#1d2026" text-anchor="start">kpi</text>
+<text class="m" x="742" y="164" font-size="12.5" fill="#6b7280" text-anchor="start">tables</text>
+<text class="m" x="838" y="164" font-size="12.5" fill="#1d2026" text-anchor="start">entity_table</text>
+<text class="m" x="742" y="188" font-size="12.5" fill="#6b7280" text-anchor="start">prompt</text>
+<text class="m" x="838" y="188" font-size="12.5" fill="#1d2026" text-anchor="start">metrics_live</text>
+<text x="742" y="262" font-size="14" font-weight="400" fill="#4a5160" text-anchor="start">inspect() reads new data next run</text>
+
+<path d="M286 74H354" fill="none" stroke="#1d2026" stroke-width="1.6" marker-end="url(#ds-arrow)"/>
+<text class="m" x="320" y="63" font-size="12.5" font-weight="600" fill="#1d2026" text-anchor="middle" letter-spacing="1.3">READ</text>
+<path d="M286 170H354" fill="none" stroke="#1d2026" stroke-width="1.6" marker-end="url(#ds-arrow)"/>
+<text class="m" x="320" y="159" font-size="12.5" font-weight="600" fill="#1d2026" text-anchor="middle" letter-spacing="1.3">READ</text>
+<path d="M286 266H354" fill="none" stroke="#1d2026" stroke-width="1.6" marker-end="url(#ds-arrow)"/>
+<text class="m" x="320" y="255" font-size="12.5" font-weight="600" fill="#1d2026" text-anchor="middle" letter-spacing="1.3">POST</text>
+<path d="M646 170H714" fill="none" stroke="#1d2026" stroke-width="1.6" marker-end="url(#ds-arrow)"/>
+<text class="m" x="680" y="159" font-size="12.5" font-weight="600" fill="#1d2026" text-anchor="middle" letter-spacing="1.3">READ</text>
+
+<rect x="0" y="324" width="1000" height="56" rx="14" fill="#ffffff" stroke="#1d2026" stroke-width="1.8"/>
+<g transform="translate(20 339) scale(0.917)" fill="none" stroke="#1d2026" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+  <path d="M22 12h-4l-3 9L9 3l-3 9H2"/>
+</g>
+<text class="m" x="54" y="357" font-size="13" font-weight="600" fill="#1d2026" text-anchor="start" letter-spacing="1.3">METRICS_LIVE</text>
+<text class="m" x="182" y="357" font-size="13" font-weight="400" fill="#1d2026" text-anchor="start">- vibration: latest=6.9 mm/s on Compressor-C2 (threshold 6.5 -&gt; BREACH), 3 assets</text>
+</svg>
