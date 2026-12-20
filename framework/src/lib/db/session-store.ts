@@ -14,8 +14,13 @@ import { insertRecord, insertTelemetry, listRecords, listTelemetry } from "./rec
 export interface VersionSummary {
   version: number;
   summary: string;
+  prompt: string | null;
   createdAt: string;
   entityIds: string[];
+}
+
+export interface StoredGraphVersion extends GraphVersion {
+  prompt: string | null;
 }
 
 export interface SessionState {
@@ -36,6 +41,7 @@ interface GraphVersionRow {
   graph_json: string;
   diff_json: string | null;
   summary: string;
+  prompt: string | null;
   created_at: string;
 }
 
@@ -66,7 +72,7 @@ function findSession(database: RunesDatabase, sessionId: string): SessionRow | u
   return statement.get(sessionId);
 }
 
-function toGraphVersion(row: GraphVersionRow): GraphVersion {
+function toGraphVersion(row: GraphVersionRow): StoredGraphVersion {
   const rawGraph: unknown = JSON.parse(row.graph_json);
   const graph = AppGraphSchema.parse(rawGraph);
   let diff: AtomicGraphDiff | null = null;
@@ -81,6 +87,7 @@ function toGraphVersion(row: GraphVersionRow): GraphVersion {
     graph,
     diff,
     summary: row.summary,
+    prompt: row.prompt,
     createdAt: row.created_at,
   };
 }
@@ -92,15 +99,18 @@ function insertGraphVersion(
   diff: AtomicGraphDiff | null,
   summary: string,
   now: Date,
+  prompt: string | null = null,
 ): void {
   const statement = database.prepare(`
-    INSERT INTO graph_versions (session_id, version, graph_json, diff_json, summary, created_at)
-    VALUES (?, ?, ?, ?, ?, ?)
+    INSERT INTO graph_versions
+      (session_id, version, graph_json, diff_json, summary, prompt, created_at)
+    VALUES (?, ?, ?, ?, ?, ?, ?)
   `);
   const graphJson = JSON.stringify(graph);
   const diffJson = diff === null ? null : JSON.stringify(diff);
+  const createdAt = now.toISOString();
 
-  statement.run(sessionId, graph.version, graphJson, diffJson, summary, now.toISOString());
+  statement.run(sessionId, graph.version, graphJson, diffJson, summary, prompt, createdAt);
 }
 
 function seedSession(database: RunesDatabase, sessionId: string, preset: Preset, now: Date): void {
@@ -158,9 +168,9 @@ export function resetSession(
   reset();
 }
 
-export function getHistory(database: RunesDatabase, sessionId: string): GraphVersion[] {
+export function getHistory(database: RunesDatabase, sessionId: string): StoredGraphVersion[] {
   const statement = database.prepare<[string], GraphVersionRow>(`
-    SELECT version, graph_json, diff_json, summary, created_at
+    SELECT version, graph_json, diff_json, summary, prompt, created_at
     FROM graph_versions
     WHERE session_id = ?
     ORDER BY version
@@ -170,7 +180,7 @@ export function getHistory(database: RunesDatabase, sessionId: string): GraphVer
   return rows.map(toGraphVersion);
 }
 
-export function getCurrentVersion(database: RunesDatabase, sessionId: string): GraphVersion {
+export function getCurrentVersion(database: RunesDatabase, sessionId: string): StoredGraphVersion {
   const current = getHistory(database, sessionId).at(-1);
 
   if (current === undefined) {
@@ -188,6 +198,7 @@ export function appendGraphVersion(
   summary: string,
   expectedVersion?: number,
   now: Date = new Date(),
+  prompt: string | null = null,
 ): void {
   const append = database.transaction(() => {
     const current = getCurrentVersion(database, sessionId);
@@ -200,7 +211,7 @@ export function appendGraphVersion(
       throw new VersionConflictError(current.version + 1, graph.version);
     }
 
-    insertGraphVersion(database, sessionId, graph, diff, summary, now);
+    insertGraphVersion(database, sessionId, graph, diff, summary, now, prompt);
   });
 
   append();
@@ -249,6 +260,7 @@ export function loadSessionState(database: RunesDatabase, sessionId: string): Se
   const versionSummaries = history.map((entry) => ({
     version: entry.version,
     summary: entry.summary,
+    prompt: entry.prompt,
     createdAt: entry.createdAt,
     entityIds: entry.graph.entities.map((entity) => entity.id),
   }));

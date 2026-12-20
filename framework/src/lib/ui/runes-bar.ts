@@ -202,6 +202,7 @@ export function voiceLevels(step: number): number[] {
 export interface HistoryRow {
   version: number;
   summary: string;
+  prompt: string | null;
   createdAt: string;
   isCurrent: boolean;
   isSeed: boolean;
@@ -222,6 +223,7 @@ export function historyRows(
     .map((entry) => ({
       version: entry.version,
       summary: entry.summary,
+      prompt: entry.prompt,
       createdAt: entry.createdAt,
       isCurrent: entry.version === currentVersion,
       isSeed: entry.version === seedVersion,

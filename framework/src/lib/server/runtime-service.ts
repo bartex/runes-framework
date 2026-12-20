@@ -49,10 +49,27 @@ const HTTP_NOT_FOUND = 404;
 const HTTP_CONFLICT = 409;
 const HTTP_UNPROCESSABLE = 422;
 
+export const MAX_STORED_PROMPT_LENGTH = 2000;
+
 const DiffRequestSchema = z.strictObject({
   diff: z.unknown(),
   expectedVersion: z.number().int().min(1).optional(),
+  prompt: z.string().optional(),
 });
+
+export function normalizeStoredPrompt(prompt: string | undefined): string | null {
+  if (prompt === undefined) {
+    return null;
+  }
+
+  const trimmed = prompt.trim().slice(0, MAX_STORED_PROMPT_LENGTH).trim();
+
+  if (trimmed.length === 0) {
+    return null;
+  }
+
+  return trimmed;
+}
 
 const RollbackRequestSchema = z.strictObject({
   targetVersion: z.number().int().min(1),
@@ -260,6 +277,7 @@ export function applyGraphDiff(
   }
 
   const now = new Date();
+  const prompt = normalizeStoredPrompt(request.data.prompt);
   const activate = database.transaction(() => {
     appendGraphVersion(
       database,
@@ -269,6 +287,7 @@ export function applyGraphDiff(
       result.diff.summary,
       current.version,
       now,
+      prompt,
     );
 
     for (const op of result.diff.ops) {

@@ -6,7 +6,7 @@ export type RunesDatabase = Database.Database;
 
 export const IN_MEMORY_DATABASE = ":memory:";
 export const BUSY_TIMEOUT_MS = 5_000;
-export const SCHEMA_VERSION = 2;
+export const SCHEMA_VERSION = 3;
 
 const DEFAULT_DATABASE_PATH = path.join(process.cwd(), "data", "runes.sqlite");
 
@@ -27,6 +27,7 @@ CREATE TABLE IF NOT EXISTS graph_versions (
   graph_json TEXT NOT NULL,
   diff_json TEXT,
   summary TEXT NOT NULL,
+  prompt TEXT,
   created_at TEXT NOT NULL,
   UNIQUE (session_id, version)
 );
@@ -73,6 +74,16 @@ function dropLegacyTables(database: RunesDatabase): void {
   }
 }
 
+function addPromptColumn(database: RunesDatabase): void {
+  const columns = readColumns(database, "graph_versions");
+
+  if (columns.includes("prompt")) {
+    return;
+  }
+
+  database.exec("ALTER TABLE graph_versions ADD COLUMN prompt TEXT");
+}
+
 function migrate(database: RunesDatabase): void {
   const existingColumns = readColumns(database, "graph_versions");
   const isLegacySchema = existingColumns.includes("status");
@@ -83,6 +94,7 @@ function migrate(database: RunesDatabase): void {
   }
 
   database.exec(SCHEMA_SQL);
+  addPromptColumn(database);
   database.pragma(`user_version = ${SCHEMA_VERSION}`);
 }
 

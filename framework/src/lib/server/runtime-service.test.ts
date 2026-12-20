@@ -8,6 +8,8 @@ import type { ServiceResult } from "./result";
 import {
   applyGraphDiff,
   createRecord,
+  MAX_STORED_PROMPT_LENGTH,
+  normalizeStoredPrompt,
   openSession,
   resetDemo,
   rollbackGraph,
@@ -153,6 +155,46 @@ describe("graph endpoints", () => {
     const result = applyGraphDiff(database, SESSION, { patch: workOrdersDiff });
 
     expect(errorOf(result)).toMatchObject({ status: 400, code: "invalid_request" });
+  });
+});
+
+describe("version prompts", () => {
+  it("stores the trimmed prompt with the new version and returns it in history", () => {
+    const body = {
+      diff: workOrdersDiff,
+      expectedVersion: 1,
+      prompt: "  Add a Work Orders module  ",
+    };
+
+    unwrap(applyGraphDiff(database, SESSION, body));
+    const history = unwrap(openSession(database, SESSION)).history;
+
+    expect(history.map((entry) => entry.prompt)).toEqual([null, "Add a Work Orders module"]);
+  });
+
+  it("stores null for a missing or blank prompt and caps long prompts", () => {
+    unwrap(applyGraphDiff(database, SESSION, { diff: workOrdersDiff, prompt: "   " }));
+
+    expect(unwrap(openSession(database, SESSION)).history[1].prompt).toBeNull();
+    expect(normalizeStoredPrompt(undefined)).toBeNull();
+    expect(normalizeStoredPrompt("x".repeat(MAX_STORED_PROMPT_LENGTH + 50))).toHaveLength(
+      MAX_STORED_PROMPT_LENGTH,
+    );
+  });
+
+  it("drops the prompt together with a rolled-back version", () => {
+    unwrap(
+      applyGraphDiff(database, SESSION, {
+        diff: workOrdersDiff,
+        expectedVersion: 1,
+        prompt: "Add work orders",
+      }),
+    );
+    unwrap(rollbackGraph(database, SESSION, { targetVersion: 1, expectedVersion: 2 }));
+
+    const history = unwrap(openSession(database, SESSION)).history;
+
+    expect(history.map((entry) => entry.prompt)).toEqual([null]);
   });
 });
 

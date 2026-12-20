@@ -117,6 +117,7 @@ export function RunesShell() {
   const [connectionTesting, setConnectionTesting] = useState(false);
   const noticeTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const appRef = useRef<HTMLDivElement>(null);
+  const compiledPromptRef = useRef("");
 
   const reload = useCallback(async () => {
     const call = await callApi("/api/session", undefined, "GET");
@@ -214,9 +215,9 @@ export function RunesShell() {
   );
 
   const applyDiff = useCallback(
-    async (diff: unknown, expectedVersion: number): Promise<number | null> => {
+    async (diff: unknown, expectedVersion: number, prompt: string): Promise<number | null> => {
       try {
-        const call = await callApi("/api/graph/apply", { diff, expectedVersion });
+        const call = await callApi("/api/graph/apply", { diff, expectedVersion, prompt });
 
         if (!call.ok) {
           setBanner(errorOf(call.data).message);
@@ -369,6 +370,7 @@ export function RunesShell() {
       }
 
       result = call.data as CompileResult;
+      compiledPromptRef.current = request.prompt;
       setCompileResult(result);
     } catch {
       setCompileError(NETWORK_ERROR);
@@ -381,7 +383,7 @@ export function RunesShell() {
       return false;
     }
 
-    const version = await applyDiff(result.diff, result.version);
+    const version = await applyDiff(result.diff, result.version, request.prompt);
 
     if (version === null) {
       return false;
@@ -393,7 +395,7 @@ export function RunesShell() {
   };
 
   const handleActivate = async (result: CompileResult): Promise<boolean> => {
-    const version = await applyDiff(result.diff, result.version);
+    const version = await applyDiff(result.diff, result.version, compiledPromptRef.current);
 
     if (version === null) {
       return false;

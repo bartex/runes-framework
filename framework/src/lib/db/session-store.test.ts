@@ -50,6 +50,7 @@ describe("session store", () => {
       {
         version: 1,
         summary: "Seed graph",
+        prompt: null,
         createdAt: expect.any(String),
         entityIds: ["asset", "alarm"],
       },

@@ -1115,6 +1115,14 @@ export function RunesBar({
                   </span>
                   <div className="min-w-0 flex-1">
                     <p className="truncate text-[13px] font-semibold">{row.summary}</p>
+                    {row.prompt === null ? null : (
+                      <p
+                        className="truncate text-[11px] text-[var(--brand-muted)]"
+                        title={row.prompt}
+                      >
+                        &ldquo;{row.prompt}&rdquo;
+                      </p>
+                    )}
                     <p className="num font-mono text-[11px] text-[var(--brand-muted)]">
                       {formatHistoryTime(row.createdAt)}
                       {row.isSeed ? " · seed" : ""}

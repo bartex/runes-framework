@@ -36,18 +36,21 @@ const history: VersionSummary[] = [
   {
     version: 1,
     summary: "Seed graph",
+    prompt: null,
     createdAt: "2026-12-16T09:40:00.000Z",
     entityIds: ["asset", "alarm"],
   },
   {
     version: 2,
     summary: "Work orders",
+    prompt: "Add a Work Orders module",
     createdAt: "2026-12-16T10:42:00.000Z",
     entityIds: ["asset", "alarm", "work_order"],
   },
   {
     version: 3,
     summary: "Trim canvas",
+    prompt: null,
     createdAt: "2026-12-16T10:50:00.000Z",
     entityIds: ["asset", "alarm"],
   },
@@ -175,6 +178,7 @@ describe("version history", () => {
     const rows = historyRows(history, 3);
 
     expect(rows.map((row) => row.version)).toEqual([3, 2, 1]);
+    expect(rows.map((row) => row.prompt)).toEqual([null, "Add a Work Orders module", null]);
     expect(rows[0]).toMatchObject({ isCurrent: true, isSeed: false });
     expect(rows[1]).toMatchObject({ isCurrent: false, isSeed: false });
     expect(rows[2]).toMatchObject({ isCurrent: false, isSeed: true });
