@@ -35,8 +35,8 @@ npm install
 npm run dev   # http://localhost:3000
 ```
 
-With no API key set, the app starts in Offline mode and the demo presets still run. To connect a
-model, serve Runes-1 with vLLM FP8 or set `FIREWORKS_API_KEY`. Full steps are in the
+With no model endpoint configured, the app starts in Offline mode and the demo presets still run.
+To connect a model, serve Runes-1 with vLLM FP8. Full steps are in the
 [Quickstart](framework/docs/getting-started.mdx).
 
 ## Documentation
