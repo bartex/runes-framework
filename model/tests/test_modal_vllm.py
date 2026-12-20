@@ -8,7 +8,6 @@ import sys
 import types
 import unittest
 from pathlib import Path
-from typing import ClassVar
 from unittest.mock import Mock, patch
 
 import numpy as np
@@ -169,167 +168,129 @@ class AudioDecodeTests(unittest.TestCase):
             serve_module.decode_audio_to_pcm(b"empty-audio")
 
 
-class SttProviderTests(unittest.TestCase):
-    def test_select_stt_provider_prefers_cuda(self) -> None:
-        cuda_stub = types.SimpleNamespace(
-            get_available_providers=lambda: [
-                "CUDAExecutionProvider",
-                "CPUExecutionProvider",
-            ]
-        )
-        with patch.dict(sys.modules, {"onnxruntime": cuda_stub}):
-            self.assertEqual(
-                serve_module.select_stt_provider(), "CUDAExecutionProvider"
-            )
+class SttPipelineTests(unittest.TestCase):
+    def test_load_stt_pipeline_uses_cuda_float16_and_commits(self) -> None:
+        init_calls = []
 
-    def test_select_stt_provider_falls_back_to_cpu(self) -> None:
-        cpu_stub = types.SimpleNamespace(
-            get_available_providers=lambda: ["CPUExecutionProvider"]
-        )
-        with patch.dict(sys.modules, {"onnxruntime": cpu_stub}):
-            self.assertEqual(serve_module.select_stt_provider(), "CPUExecutionProvider")
+        class FakeWhisperModel:
+            def __init__(
+                self, repo: str, device: str, compute_type: str, download_root: str
+            ):
+                init_calls.append(
+                    {
+                        "repo": repo,
+                        "device": device,
+                        "compute_type": compute_type,
+                        "download_root": download_root,
+                    }
+                )
+                self.device = device
 
-    def test_load_stt_pipeline_falls_back_to_cpu_when_cuda_init_fails(self) -> None:
-        class FakeModel:
-            def __init__(self, provider: str) -> None:
-                self.provider = provider
-
-        class FakeOrtModel:
-            subfolders: ClassVar[list[str]] = []
-
-            @classmethod
-            def from_pretrained(
-                cls, repo: str, subfolder: str, provider: str
-            ) -> FakeModel:
-                cls.subfolders.append(subfolder)
-                if provider == "CUDAExecutionProvider":
-                    raise RuntimeError("CUDA provider unavailable")
-                return FakeModel(provider)
-
-        class FakeProcessor:
-            @classmethod
-            def from_pretrained(cls, repo: str) -> FakeProcessor:
-                return cls()
-
-        optimum_stub = types.ModuleType("optimum")
-        optimum_onnx_stub = types.ModuleType("optimum.onnxruntime")
-        optimum_onnx_stub.ORTModelForSpeechSeq2Seq = FakeOrtModel
-        optimum_stub.onnxruntime = optimum_onnx_stub
-        transformers_stub = types.ModuleType("transformers")
-        transformers_stub.AutoProcessor = FakeProcessor
-
-        download_mock = Mock(return_value="/cache/snapshot")
+        faster_whisper_stub = types.ModuleType("faster_whisper")
+        faster_whisper_stub.WhisperModel = FakeWhisperModel
         commit_mock = Mock()
         serve_module._STT_STATE.clear()
         try:
             with (
-                patch.dict(
-                    sys.modules,
-                    {
-                        "optimum": optimum_stub,
-                        "optimum.onnxruntime": optimum_onnx_stub,
-                        "transformers": transformers_stub,
-                    },
-                ),
-                patch.object(
-                    serve_module, "select_stt_provider", lambda: "CUDAExecutionProvider"
-                ),
-                patch.object(serve_module, "download_stt_snapshot", download_mock),
+                patch.dict(sys.modules, {"faster_whisper": faster_whisper_stub}),
                 patch.object(serve_module.hf_cache, "commit", commit_mock),
             ):
-                model, processor, provider = serve_module.load_stt_pipeline()
-            self.assertEqual(provider, "CPUExecutionProvider")
-            self.assertEqual(model.provider, "CPUExecutionProvider")
-            self.assertIsInstance(processor, FakeProcessor)
-            self.assertEqual(FakeOrtModel.subfolders, ["onnx", "onnx"])
-            download_mock.assert_called_once_with()
+                model = serve_module.load_stt_pipeline()
+            self.assertEqual(model.device, "cuda")
+            self.assertEqual(
+                init_calls,
+                [
+                    {
+                        "repo": "Systran/faster-whisper-small.en",
+                        "device": "cuda",
+                        "compute_type": "float16",
+                        "download_root": "/root/.cache/huggingface",
+                    }
+                ],
+            )
             commit_mock.assert_called_once_with()
         finally:
             serve_module._STT_STATE.clear()
 
-    def test_download_stt_snapshot_uses_exact_allow_patterns(self) -> None:
-        snapshot_mock = Mock(return_value="/cache/stt-snapshot")
-        huggingface_stub = types.SimpleNamespace(snapshot_download=snapshot_mock)
-        commit_mock = Mock()
-        with (
-            patch.dict(sys.modules, {"huggingface_hub": huggingface_stub}),
-            patch.object(serve_module.hf_cache, "commit", commit_mock),
-        ):
-            snapshot_path = serve_module.download_stt_snapshot()
+    def test_load_stt_pipeline_falls_back_to_cpu_int8_when_cuda_init_fails(
+        self,
+    ) -> None:
+        init_calls = []
 
-        self.assertEqual(snapshot_path, "/cache/stt-snapshot")
-        snapshot_mock.assert_called_once_with(
-            "onnx-community/whisper-large-v3-turbo",
-            allow_patterns=serve_module.STT_ALLOW_PATTERNS,
-        )
-        patterns = serve_module.STT_ALLOW_PATTERNS
-        self.assertIn("onnx/encoder_model.onnx", patterns)
-        self.assertIn("onnx/encoder_model.onnx_data", patterns)
-        self.assertIn("onnx/decoder_model_merged.onnx", patterns)
-        self.assertIn("*.json", patterns)
-        self.assertIn("*.txt", patterns)
-        for pattern in patterns:
-            self.assertNotIn("*", pattern.replace("*.json", "").replace("*.txt", ""))
-        commit_mock.assert_called_once_with()
+        class FakeWhisperModel:
+            def __init__(
+                self, repo: str, device: str, compute_type: str, download_root: str
+            ):
+                init_calls.append((device, compute_type))
+                if device == "cuda":
+                    raise RuntimeError("CUDA unavailable")
+                self.device = device
+
+        faster_whisper_stub = types.ModuleType("faster_whisper")
+        faster_whisper_stub.WhisperModel = FakeWhisperModel
+        commit_mock = Mock()
+        serve_module._STT_STATE.clear()
+        try:
+            with (
+                patch.dict(sys.modules, {"faster_whisper": faster_whisper_stub}),
+                patch.object(serve_module.hf_cache, "commit", commit_mock),
+            ):
+                model = serve_module.load_stt_pipeline()
+            self.assertEqual(model.device, "cpu")
+            self.assertEqual(init_calls, [("cuda", "float16"), ("cpu", "int8")])
+            commit_mock.assert_called_once_with()
+        finally:
+            serve_module._STT_STATE.clear()
 
 
 class TranscribeTests(unittest.TestCase):
     def test_transcribe_pcm_forces_english_transcribe(self) -> None:
-        class FakeInputs:
-            input_features = "input-features"
-
-        class FakeProcessor:
-            def __init__(self) -> None:
-                self.decode_kwargs = None
-
-            def __call__(
-                self, samples, sampling_rate: int, return_tensors: str
-            ) -> FakeInputs:
-                self.sampling_rate = sampling_rate
-                self.return_tensors = return_tensors
-                return FakeInputs()
-
-            def batch_decode(self, generated, skip_special_tokens: bool):
-                self.decode_kwargs = {"skip_special_tokens": skip_special_tokens}
-                return ["  hello from runes  "]
+        class FakeSegment:
+            def __init__(self, text: str) -> None:
+                self.text = text
 
         class FakeModel:
             def __init__(self) -> None:
-                self.generate_kwargs = None
+                self.transcribe_args = None
+                self.transcribe_kwargs = None
 
-            def generate(self, input_features, language: str, task: str):
-                self.generate_kwargs = {
-                    "input_features": input_features,
-                    "language": language,
-                    "task": task,
-                }
-                return [[1, 2, 3]]
+            def transcribe(self, audio, **kwargs):
+                self.transcribe_args = audio
+                self.transcribe_kwargs = kwargs
+                return iter(
+                    [
+                        FakeSegment("  hello from runes "),
+                        FakeSegment("  "),
+                        FakeSegment(" second part  "),
+                    ]
+                ), types.SimpleNamespace(language="en")
 
-        processor = FakeProcessor()
         model = FakeModel()
+        samples = np.zeros(16000, dtype=np.float32)
         serve_module._STT_STATE.clear()
-        serve_module._STT_STATE.update(
-            {"model": model, "processor": processor, "provider": "CPUExecutionProvider"}
-        )
+        serve_module._STT_STATE.update({"model": model})
         try:
-            text = serve_module.transcribe_pcm(np.zeros(16000, dtype=np.float32))
+            text = serve_module.transcribe_pcm(samples)
         finally:
             serve_module._STT_STATE.clear()
 
-        self.assertEqual(text, "hello from runes")
-        self.assertEqual(processor.sampling_rate, 16000)
-        self.assertEqual(processor.return_tensors, "pt")
-        self.assertEqual(processor.decode_kwargs, {"skip_special_tokens": True})
-        self.assertEqual(model.generate_kwargs["input_features"], "input-features")
-        self.assertEqual(model.generate_kwargs["language"], "en")
-        self.assertEqual(model.generate_kwargs["task"], "transcribe")
+        self.assertEqual(text, "hello from runes second part")
+        self.assertIs(model.transcribe_args, samples)
+        self.assertEqual(
+            model.transcribe_kwargs,
+            {
+                "language": "en",
+                "task": "transcribe",
+                "beam_size": 1,
+                "vad_filter": False,
+                "condition_on_previous_text": False,
+            },
+        )
 
 
 class SttConfigTests(unittest.TestCase):
     def test_stt_constants(self) -> None:
-        self.assertEqual(
-            serve_module.STT_MODEL_REPO, "onnx-community/whisper-large-v3-turbo"
-        )
+        self.assertEqual(serve_module.STT_MODEL_REPO, "Systran/faster-whisper-small.en")
         self.assertEqual(serve_module.STT_SAMPLE_RATE, 16000)
         self.assertEqual(serve_module.STT_MAX_AUDIO_BYTES, 10 * 1024 * 1024)
         self.assertEqual(serve_module.STT_MAX_AUDIO_SECONDS, 60.0)
@@ -338,11 +299,11 @@ class SttConfigTests(unittest.TestCase):
         self.assertTrue(callable(serve_module.download_stt_weights))
         self.assertTrue(callable(serve_module.create_stt_app))
         source = SERVE_PATH.read_text(encoding="utf-8")
-        self.assertIn("transformers>=4.46,<5.0", source)
-        self.assertIn(
-            "from optimum.onnxruntime import ORTModelForSpeechSeq2Seq", source
-        )
-        self.assertIn("import onnxruntime", source)
+        self.assertIn("faster-whisper", source)
+        self.assertIn("from faster_whisper import WhisperModel", source)
+        self.assertIn("import ctranslate2", source)
+        self.assertNotIn("transformers", source)
+        self.assertNotIn("optimum", source)
 
 
 if __name__ == "__main__":

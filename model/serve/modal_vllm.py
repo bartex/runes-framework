@@ -138,37 +138,26 @@ def serve() -> None:
     subprocess.Popen(command)
 
 
-STT_MODEL_REPO = "onnx-community/whisper-large-v3-turbo"
+STT_MODEL_REPO = "Systran/faster-whisper-small.en"
 STT_CUDA_IMAGE = "nvidia/cuda:12.8.1-cudnn-runtime-ubuntu24.04"
 STT_GPU_TYPE = "L4"
 STT_SAMPLE_RATE = 16000
 STT_MAX_AUDIO_BYTES = 10 * 1024 * 1024
 STT_MAX_AUDIO_SECONDS = 60.0
-STT_ALLOW_PATTERNS = [
-    "*.json",
-    "*.txt",
-    "onnx/encoder_model.onnx",
-    "onnx/encoder_model.onnx_data",
-    "onnx/decoder_model_merged.onnx",
-]
 
 STT_IMAGE = (
     modal.Image.from_registry(STT_CUDA_IMAGE, add_python="3.12")
     .apt_install("ffmpeg")
     .uv_pip_install(
-        "onnxruntime-gpu",
-        "optimum[onnxruntime-gpu]",
-        "transformers>=4.46,<5.0",
-        "torch",
-        "huggingface_hub>=1.33.0",
+        "faster-whisper",
         "fastapi",
         "python-multipart",
         "numpy",
+        "huggingface_hub",
     )
     .run_commands(
-        'python -c "from optimum.onnxruntime import ORTModelForSpeechSeq2Seq; '
-        "from transformers import AutoProcessor; import onnxruntime; "
-        'print(onnxruntime.__version__)"'
+        'python -c "from faster_whisper import WhisperModel; '
+        'import ctranslate2; print(ctranslate2.__version__)"'
     )
     .env(
         {
@@ -180,14 +169,6 @@ STT_IMAGE = (
 )
 
 _STT_STATE: dict[str, object] = {}
-
-
-def download_stt_snapshot() -> str:
-    from huggingface_hub import snapshot_download
-
-    snapshot_path = snapshot_download(STT_MODEL_REPO, allow_patterns=STT_ALLOW_PATTERNS)
-    hf_cache.commit()
-    return snapshot_path
 
 
 def decode_audio_to_pcm(audio_bytes: bytes) -> np.ndarray:
@@ -238,50 +219,44 @@ def decode_audio_to_pcm(audio_bytes: bytes) -> np.ndarray:
             Path(temp_path).unlink(missing_ok=True)
 
 
-def select_stt_provider() -> str:
-    import onnxruntime as ort
-
-    providers = ort.get_available_providers()
-    if "CUDAExecutionProvider" in providers:
-        return "CUDAExecutionProvider"
-    return "CPUExecutionProvider"
-
-
-def load_stt_pipeline() -> tuple[object, object, str]:
+def load_stt_pipeline() -> object:
     if "model" in _STT_STATE:
-        return _STT_STATE["model"], _STT_STATE["processor"], _STT_STATE["provider"]
+        return _STT_STATE["model"]
 
-    from optimum.onnxruntime import ORTModelForSpeechSeq2Seq
-    from transformers import AutoProcessor
+    from faster_whisper import WhisperModel
 
-    download_stt_snapshot()
-    provider = select_stt_provider()
-    processor = AutoProcessor.from_pretrained(STT_MODEL_REPO)
     try:
-        model = ORTModelForSpeechSeq2Seq.from_pretrained(
-            STT_MODEL_REPO, subfolder="onnx", provider=provider
+        model = WhisperModel(
+            STT_MODEL_REPO,
+            device="cuda",
+            compute_type="float16",
+            download_root=HF_CACHE_MOUNT,
         )
-    except Exception:
-        if provider == "CPUExecutionProvider":
-            raise
-        provider = "CPUExecutionProvider"
-        model = ORTModelForSpeechSeq2Seq.from_pretrained(
-            STT_MODEL_REPO, subfolder="onnx", provider=provider
+    except (RuntimeError, ValueError, OSError):
+        model = WhisperModel(
+            STT_MODEL_REPO,
+            device="cpu",
+            compute_type="int8",
+            download_root=HF_CACHE_MOUNT,
         )
     hf_cache.commit()
 
     _STT_STATE["model"] = model
-    _STT_STATE["processor"] = processor
-    _STT_STATE["provider"] = provider
-    return model, processor, provider
+    return model
 
 
 def transcribe_pcm(samples: np.ndarray) -> str:
-    model, processor, _provider = load_stt_pipeline()
-    inputs = processor(samples, sampling_rate=STT_SAMPLE_RATE, return_tensors="pt")
-    generated = model.generate(inputs.input_features, language="en", task="transcribe")
-    text = processor.batch_decode(generated, skip_special_tokens=True)[0]
-    return text.strip()
+    model = load_stt_pipeline()
+    segments, _info = model.transcribe(
+        samples,
+        language="en",
+        task="transcribe",
+        beam_size=1,
+        vad_filter=False,
+        condition_on_previous_text=False,
+    )
+    parts = [segment.text.strip() for segment in segments]
+    return " ".join(part for part in parts if part).strip()
 
 
 def create_stt_app():
@@ -366,4 +341,8 @@ def stt():
     memory=8192,
 )
 def download_stt_weights() -> str:
-    return download_stt_snapshot()
+    from huggingface_hub import snapshot_download
+
+    snapshot_path = snapshot_download(STT_MODEL_REPO)
+    hf_cache.commit()
+    return snapshot_path
