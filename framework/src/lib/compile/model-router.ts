@@ -287,16 +287,23 @@ export function prefersLowReasoning(modelId: string): boolean {
   return LOW_REASONING_MARKERS.some((marker) => lowered.includes(marker));
 }
 
+export interface ChatMessage {
+  role: "assistant" | "user";
+  content: string;
+}
+
 export function buildChatRequestBody(
   modelId: string,
   systemPrompt: string,
   userMessage: string,
+  followUp: readonly ChatMessage[] = [],
 ): Record<string, unknown> {
   const body: Record<string, unknown> = {
     model: modelId,
     messages: [
       { role: "system", content: systemPrompt },
       { role: "user", content: userMessage },
+      ...followUp,
     ],
     temperature: 0.2,
     max_tokens: 2048,
@@ -325,6 +332,7 @@ export async function callChatCompletion(
   systemPrompt: string,
   userMessage: string,
   signal?: AbortSignal,
+  followUp: readonly ChatMessage[] = [],
 ): Promise<ChatCompletionResult> {
   const startedAt = Date.now();
   let response: Response;
@@ -333,7 +341,7 @@ export async function callChatCompletion(
     response = await fetch(`${config.baseUrl}/chat/completions`, {
       method: "POST",
       headers: buildRequestHeaders(config.apiKey),
-      body: JSON.stringify(buildChatRequestBody(modelId, systemPrompt, userMessage)),
+      body: JSON.stringify(buildChatRequestBody(modelId, systemPrompt, userMessage, followUp)),
       signal: combineSignals(signal),
     });
   } catch (error) {

@@ -369,3 +369,104 @@ describe("compile with a model key", () => {
     expect(result.ok ? 0 : result.error.status).toBe(504);
   });
 });
+
+describe("one-shot verify() repair", () => {
+  const overlapDiff = {
+    summary: "Shuffle cards",
+    ops: [
+      {
+        op: "update_dashboard_block",
+        blockId: "pressure_kpi",
+        changes: { position: { x: 0, y: 0, w: 3, h: 2 } },
+      },
+    ],
+  };
+  const fixedDiff = {
+    summary: "Cyan accent",
+    ops: [{ op: "update_theme", changes: { accent: "#22d3ee" } }],
+  };
+
+  function completionWith(diff: unknown, promptTokens: number) {
+    return Response.json({
+      choices: [{ message: { content: JSON.stringify(diff) } }],
+      usage: { prompt_tokens: promptTokens, completion_tokens: 20 },
+    });
+  }
+
+  it("retries once with the verify error and returns the repaired diff", async () => {
+    process.env.FIREWORKS_API_KEY = "test-key";
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(completionWith(overlapDiff, 400))
+      .mockResolvedValueOnce(completionWith(fixedDiff, 480));
+    vi.stubGlobal("fetch", fetchMock);
+
+    const result = unwrap(await compileDiff(database, SESSION, request({ prompt: "Shuffle" })));
+
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(result.verification.ok).toBe(true);
+    expect(result.diff).toEqual(fixedDiff);
+    expect(result.metrics).toMatchObject({
+      attempts: 2,
+      repaired: true,
+      promptTokens: 880,
+      completionTokens: 40,
+    });
+
+    const [, repairInit] = fetchMock.mock.calls[1] as unknown as [string, RequestInit];
+    const sent = JSON.parse(String(repairInit.body)) as {
+      messages: { role: string; content: string }[];
+    };
+    const roles = sent.messages.map((message) => message.role);
+    const repairMessage = sent.messages[3].content;
+
+    expect(roles).toEqual(["system", "user", "assistant", "user"]);
+    expect(JSON.parse(sent.messages[2].content)).toEqual(overlapDiff);
+    expect(repairMessage).toContain("Your previous diff failed verify(): block_overlap:");
+    expect(repairMessage).toContain("without overlapping any existing blocks");
+  });
+
+  it("returns an honest verify failure after at most two model calls", async () => {
+    process.env.FIREWORKS_API_KEY = "test-key";
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(completionWith(overlapDiff, 400))
+      .mockResolvedValueOnce(completionWith(overlapDiff, 480))
+      .mockResolvedValue(completionWith(fixedDiff, 1));
+    vi.stubGlobal("fetch", fetchMock);
+
+    const result = unwrap(await compileDiff(database, SESSION, request({ prompt: "Shuffle" })));
+
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(result.verification.ok).toBe(false);
+    expect(result.verification.errors.map((error) => error.code)).toContain("block_overlap");
+    expect(result.metrics).toMatchObject({ attempts: 2, repaired: false });
+  });
+
+  it("keeps the first failure when the repair call itself errors", async () => {
+    process.env.FIREWORKS_API_KEY = "test-key";
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(completionWith(overlapDiff, 400))
+      .mockRejectedValueOnce(new TypeError("fetch failed"));
+    vi.stubGlobal("fetch", fetchMock);
+
+    const result = unwrap(await compileDiff(database, SESSION, request({ prompt: "Shuffle" })));
+
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(result.verification.ok).toBe(false);
+    expect(result.diff).toEqual(overlapDiff);
+    expect(result.metrics).toMatchObject({ attempts: 1, repaired: false });
+  });
+
+  it("does not retry a diff that already passes verify()", async () => {
+    process.env.FIREWORKS_API_KEY = "test-key";
+    const fetchMock = vi.fn().mockResolvedValue(completionWith(fixedDiff, 400));
+    vi.stubGlobal("fetch", fetchMock);
+
+    const result = unwrap(await compileDiff(database, SESSION, request({ prompt: "Cyan" })));
+
+    expect(fetchMock).toHaveBeenCalledOnce();
+    expect(result.metrics).toMatchObject({ attempts: 1, repaired: false });
+  });
+});

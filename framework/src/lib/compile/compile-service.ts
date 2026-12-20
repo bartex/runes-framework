@@ -2,7 +2,7 @@ import type { RunesDatabase } from "@/lib/db/connection";
 import { SqliteDataSource } from "@/lib/db/sqlite-datasource";
 import { ensureSession, getCurrentVersion } from "@/lib/db/session-store";
 import { industrialPlantPreset } from "@/lib/presets/industrial-plant";
-import { inspect, verify } from "@/lib/runes/engine";
+import { inspect, verify, type VerifyResult } from "@/lib/runes/engine";
 import { formatLiveMetrics, summarizeLiveMetrics } from "@/lib/runes/live-metrics";
 import { fail, succeed, type ServiceResult } from "@/lib/server/result";
 import {
@@ -13,12 +13,15 @@ import {
   extractDiffJson,
   ModelUnreachableError,
   resolveModelRouterConfig,
+  type ChatCompletionResult,
+  type ChatMessage,
   type ModelFailureKind,
+  type ModelRouterConfig,
 } from "./model-router";
 import { formatDomSummary, MAX_DOM_NODES, type DomNodeSummary } from "@/lib/ui/dom-inspector";
 import { findCompilePreset, missingPresetEntities, type CompilePreset } from "./presets";
 import { liveCompileLimiter, type RateLimiter } from "./rate-limit";
-import type { CompileResult, ModelSlot } from "./types";
+import type { CompileMetrics, CompileResult, ModelSlot } from "./types";
 
 const ACTIVE_PRESET = industrialPlantPreset;
 
@@ -103,6 +106,103 @@ function rateLimited(reason: string, retryAfterSeconds: number): ServiceResult<n
       details: { retryAfterSeconds },
       retryAfterSeconds,
     },
+  };
+}
+
+const MAX_REPAIR_ERRORS = 5;
+const SCHEMA_ERROR_CODE = "invalid_diff_schema";
+
+interface LiveAttempt {
+  completion: ChatCompletionResult;
+  diff: unknown;
+  verification: VerifyResult;
+}
+
+interface RepairInput {
+  config: ModelRouterConfig;
+  modelId: string;
+  systemPrompt: string;
+  userMessage: string;
+  failed: LiveAttempt;
+  signal?: AbortSignal;
+  verifyDiff: (diff: unknown) => VerifyResult;
+}
+
+function shouldRepair(verification: VerifyResult): boolean {
+  if (verification.ok) {
+    return false;
+  }
+
+  return !verification.errors.some((error) => error.code === SCHEMA_ERROR_CODE);
+}
+
+export function buildRepairMessage(verification: VerifyResult): string {
+  const failures = verification.errors
+    .slice(0, MAX_REPAIR_ERRORS)
+    .map((error) => `${error.code}: ${error.message}`)
+    .join("; ");
+
+  return `Your previous diff failed verify(): ${failures}. Return a corrected Atomic Graph Diff JSON that fixes this error without overlapping any existing blocks.`;
+}
+
+async function attemptRepair(input: RepairInput): Promise<LiveAttempt | null> {
+  const followUp: ChatMessage[] = [
+    { role: "assistant", content: JSON.stringify(input.failed.diff) },
+    { role: "user", content: buildRepairMessage(input.failed.verification) },
+  ];
+
+  let completion: ChatCompletionResult;
+
+  try {
+    completion = await callChatCompletion(
+      input.config,
+      input.modelId,
+      input.systemPrompt,
+      input.userMessage,
+      input.signal,
+      followUp,
+    );
+  } catch (error) {
+    const errorName = error instanceof Error ? error.name : "unknown";
+    console.error("[runes] repair attempt failed", { modelId: input.modelId, errorName });
+    return null;
+  }
+
+  const extracted = extractDiffJson(completion.content);
+
+  if (!extracted.ok) {
+    return null;
+  }
+
+  return {
+    completion,
+    diff: extracted.json,
+    verification: input.verifyDiff(extracted.json),
+  };
+}
+
+function combineMetrics(attempts: readonly LiveAttempt[]): CompileMetrics {
+  let latencyMs = 0;
+  let promptTokens = 0;
+  let completionTokens = 0;
+
+  for (const attempt of attempts) {
+    latencyMs += attempt.completion.latencyMs;
+    promptTokens += attempt.completion.promptTokens;
+    completionTokens += attempt.completion.completionTokens;
+  }
+
+  const seconds = Math.max(latencyMs / 1000, 0.001);
+  const tokensPerSec = completionTokens > 0 ? completionTokens / seconds : 0;
+  const final = attempts[attempts.length - 1];
+
+  return {
+    latencyMs,
+    promptTokens,
+    completionTokens,
+    tokensPerSec: Math.round(tokensPerSec * 10) / 10,
+    attempts: attempts.length,
+    repaired: attempts.length > 1 && final.verification.ok,
   };
 }
 
@@ -204,16 +304,11 @@ export async function compileDiff(
     );
     const modelId = config.models[request.modelSlot];
 
-    let completion;
+    const systemPrompt = buildSystemPrompt();
+    let first: ChatCompletionResult;
 
     try {
-      completion = await callChatCompletion(
-        config,
-        modelId,
-        buildSystemPrompt(),
-        userMessage,
-        options.signal,
-      );
+      first = await callChatCompletion(config, modelId, systemPrompt, userMessage, options.signal);
     } catch (error) {
       if (error instanceof ModelUnreachableError) {
         return fail(FAILURE_STATUS[error.kind], `model_${error.kind}`, error.message, {
@@ -223,12 +318,12 @@ export async function compileDiff(
       throw error;
     }
 
-    const extracted = extractDiffJson(completion.content);
+    const extracted = extractDiffJson(first.content);
 
     if (!extracted.ok) {
       console.error("[runes] model output was not JSON", {
         modelId,
-        excerpt: completion.content.slice(0, 500),
+        excerpt: first.content.slice(0, 500),
       });
       return fail(
         HTTP_UNPROCESSABLE,
@@ -237,21 +332,42 @@ export async function compileDiff(
       );
     }
 
+    const attempts: LiveAttempt[] = [
+      {
+        completion: first,
+        diff: extracted.json,
+        verification: verify(graph, extracted.json, records, metrics),
+      },
+    ];
+
+    if (shouldRepair(attempts[0].verification)) {
+      const repair = await attemptRepair({
+        config,
+        modelId,
+        systemPrompt,
+        userMessage,
+        failed: attempts[0],
+        signal: options.signal,
+        verifyDiff: (diff) => verify(graph, diff, records, metrics),
+      });
+
+      if (repair !== null) {
+        attempts.push(repair);
+      }
+    }
+
+    const final = attempts[attempts.length - 1];
+
     return succeed({
       mode: "live",
       modelSlot: request.modelSlot,
       modelId,
-      metrics: {
-        latencyMs: completion.latencyMs,
-        promptTokens: completion.promptTokens,
-        completionTokens: completion.completionTokens,
-        tokensPerSec: Math.round(completion.tokensPerSec * 10) / 10,
-      },
+      metrics: combineMetrics(attempts),
       snapshot: { text: snapshot, estimatedTokens },
       dom,
       version: current.version,
-      diff: extracted.json,
-      verification: verify(graph, extracted.json, records, metrics),
+      diff: final.diff,
+      verification: final.verification,
     });
   } finally {
     slot.release();

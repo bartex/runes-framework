@@ -25,6 +25,8 @@ export interface CompileMetrics {
   promptTokens: number;
   completionTokens: number;
   tokensPerSec: number;
+  attempts: number;
+  repaired: boolean;
 }
 
 export interface CompileContext {
