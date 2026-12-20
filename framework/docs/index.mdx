@@ -21,6 +21,14 @@ checks it, and the runtime applies it live as a new version. One click rolls bac
 4. The diff applies in one SQLite transaction as `vN+1`. Open forms keep their drafts.
 5. Roll back to any version with one click. Newer versions are discarded.
 
+## Where the answer lands
+
+<img src="diagrams/in-the-browser.svg" width="740" alt="How a Runes answer reaches the runtime" />
+
+Runes-1 never writes code into the page. Its answer is one typed diff. `verify()` checks it,
+`apply()` writes it as a new version, and the canvas, navigation and brand redraw from the graph.
+The RunesBar is the only new UI to learn.
+
 ## Start here
 
 | Path | What you get |

@@ -12,6 +12,13 @@ version and discards newer ones.
 
 <img src="../diagrams/how-it-works.svg" width="740" alt="How Runes works" />
 
+## In the browser
+
+<img src="../diagrams/in-the-browser.svg" width="740" alt="How a Runes answer reaches the runtime" />
+
+The answer card in the diagram is what the model sends back: a typed `AtomicGraphDiff`, checked by
+`verify()` before `apply()` turns it into the next version.
+
 ## Next
 
 - **[Trace one request](../guides/trace-a-request.mdx)**: the Work Orders request step by step.

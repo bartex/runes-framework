@@ -1,0 +1,102 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="-3 -3 1006 508" width="760" height="384" role="img" aria-label="The Runes app in a browser: the RunesBar sends one sentence, Runes-1 answers with one typed AtomicGraphDiff, verify() runs 11 checks before anything changes, apply() writes the next version, and the canvas, navigation and brand redraw from the graph.">
+<style>
+  text { font-family: "IBM Plex Sans", "Geist", -apple-system, "Segoe UI", sans-serif; }
+  .m { font-family: "IBM Plex Mono", "SF Mono", ui-monospace, Menlo, monospace; }
+</style>
+<rect x="-3" y="-3" width="1006" height="508" fill="#ffffff"/>
+<text class="m" x="0" y="14" font-size="12.5" font-weight="600" fill="#6b7280" text-anchor="start" letter-spacing="1.3">THE APP IN A BROWSER</text>
+<rect x="0" y="26" width="690" height="470" rx="14" fill="#ffffff" stroke="#1d2026" stroke-width="1.8"/>
+<path d="M0 82H690" stroke="#cfd4db" stroke-width="1.3"/>
+<rect x="18" y="42" width="24" height="24" rx="6" fill="none" stroke="#1d2026" stroke-width="1.5"/>
+<rect x="58" y="39" width="236" height="30" rx="15" fill="#ffffff" stroke="#cfd4db" stroke-width="1.3"/>
+<g transform="translate(72 46) scale(0.583)" fill="none" stroke="#6b7280" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></g>
+<text class="m" x="92" y="59" font-size="13" font-weight="400" fill="#4a5160" text-anchor="start">localhost:3000</text>
+<circle cx="660" cy="54" r="13" fill="none" stroke="#1d2026" stroke-width="1.5"/>
+<path d="M160 82V496" stroke="#cfd4db" stroke-width="1.3"/>
+<text class="m" x="26" y="112" font-size="10.5" font-weight="600" fill="#6b7280" text-anchor="start" letter-spacing="1.2">DASHBOARD</text>
+<rect x="12" y="124" width="136" height="32" rx="8" fill="#e9f3ed"/>
+<text x="26" y="145" font-size="14.5" font-weight="600" fill="#1d2026" text-anchor="start">Home</text>
+<text x="26" y="183" font-size="14.5" font-weight="400" fill="#1d2026" text-anchor="start">Assets</text>
+<text x="26" y="221" font-size="14.5" font-weight="400" fill="#1d2026" text-anchor="start">Alarms</text>
+<rect x="112" y="208" width="28" height="18" rx="9" fill="#e9f3ed"/>
+<text class="m" x="126" y="221" font-size="11" font-weight="600" fill="#1d2026" text-anchor="middle">12</text>
+<text x="184" y="122" font-size="20" font-weight="600" fill="#1d2026" text-anchor="start">Overview</text>
+<rect x="184" y="134" width="150" height="52" rx="8" fill="#ffffff" stroke="#cfd4db" stroke-width="1.3"/>
+<text x="196" y="153" font-size="11.5" font-weight="400" fill="#6b7280" text-anchor="start">Open alarms</text>
+<text x="196" y="175" font-size="16" font-weight="600" fill="#1d2026" text-anchor="start">12</text>
+<rect x="344" y="134" width="150" height="52" rx="8" fill="#ffffff" stroke="#cfd4db" stroke-width="1.3"/>
+<text x="356" y="153" font-size="11.5" font-weight="400" fill="#6b7280" text-anchor="start">Pressure</text>
+<text x="356" y="175" font-size="16" font-weight="600" fill="#1d2026" text-anchor="start">41.8 bar</text>
+<rect x="184" y="196" width="486" height="132" rx="10" fill="#ffffff" stroke="#cfd4db" stroke-width="1.3"/>
+<text x="198" y="216" font-size="13" font-weight="600" fill="#1d2026" text-anchor="start">Temperature</text>
+<text class="m" x="656" y="216" font-size="13" font-weight="600" fill="#1d2026" text-anchor="end">532.4 °C</text>
+<path d="M198 236H656" stroke="#e6e9ed" stroke-width="1"/>
+<path d="M198 256H656" stroke="#e6e9ed" stroke-width="1"/>
+<path d="M198 276H656" stroke="#e6e9ed" stroke-width="1"/>
+<path d="M198 240H656" stroke="#6b7280" stroke-width="1.2" stroke-dasharray="5 4"/>
+<path d="M198.0 247.6 L211.1 247.2 L224.2 248.7 L237.3 248.6 L250.3 252.4 L263.4 252.8 L276.5 250.5 L289.6 250.8 L302.7 248.2 L315.8 248.6 L328.9 252.3 L341.9 252.2 L355.0 254.0 L368.1 253.6 L381.2 249.8 L394.3 250.7 L407.4 250.6 L420.5 251.6 L433.5 255.7 L446.6 254.6 L459.7 253.8 L472.8 253.4 L485.9 250.2 L499.0 252.2 L512.1 254.5 L525.1 254.8 L538.2 257.4 L551.3 255.4 L564.4 252.8 L577.5 253.7 L590.6 252.5 L603.7 255.1 L616.7 258.2 L629.8 256.7 L642.9 257.3 L656.0 255.4" fill="none" stroke="#1d2026" stroke-width="1.6" stroke-linejoin="round"/>
+<path d="M198.0 258.1 L211.1 260.0 L224.2 260.2 L237.3 264.7 L250.3 263.1 L263.4 259.7 L276.5 259.8 L289.6 256.4 L302.7 258.5 L315.8 262.8 L328.9 261.7 L341.9 263.4 L355.0 261.0 L368.1 256.4 L381.2 258.3 L394.3 258.2 L407.4 260.2 L420.5 264.4 L433.5 261.2 L446.6 259.9 L459.7 258.6 L472.8 255.1 L485.9 259.0 L499.0 261.1 L512.1 261.1 L525.1 263.3 L538.2 258.9 L551.3 256.3 L564.4 257.7 L577.5 256.5 L590.6 260.6 L603.7 263.1 L616.7 259.9 L629.8 260.1 L642.9 256.7 L656.0 254.7" fill="none" stroke="#4a5160" stroke-width="1.4" stroke-linejoin="round"/>
+<path d="M198.0 271.4 L211.1 272.0 L224.2 274.6 L237.3 271.2 L250.3 269.1 L263.4 269.0 L276.5 266.9 L289.6 270.1 L302.7 272.2 L315.8 270.6 L328.9 271.3 L341.9 267.8 L355.0 265.4 L368.1 267.8 L381.2 267.5 L394.3 269.8 L407.4 271.3 L420.5 267.5 L433.5 266.9 L446.6 265.2 L459.7 263.9 L472.8 267.9 L485.9 268.2 L499.0 268.0 L512.1 268.4 L525.1 263.8 L538.2 263.2 L551.3 264.4 L564.4 264.0 L577.5 267.7 L590.6 267.4 L603.7 264.5 L616.7 264.4 L629.8 261.2 L642.9 261.5 L656.0 265.0" fill="none" stroke="#6b7280" stroke-width="1.3" stroke-linejoin="round"/>
+<circle cx="527.8" cy="236.0" r="2.4" fill="#1d2026"/>
+<circle cx="553.0" cy="235.0" r="2.4" fill="#1d2026"/>
+<circle cx="578.1" cy="234.0" r="2.4" fill="#1d2026"/>
+<circle cx="603.3" cy="236.0" r="2.4" fill="#1d2026"/>
+<circle cx="628.5" cy="235.0" r="2.4" fill="#1d2026"/>
+<circle cx="653.7" cy="234.0" r="2.4" fill="#1d2026"/>
+<text class="m" x="198" y="318" font-size="10.5" font-weight="400" fill="#6b7280" text-anchor="start">21:03</text>
+<text class="m" x="656" y="318" font-size="10.5" font-weight="400" fill="#6b7280" text-anchor="end">22:02</text>
+<rect x="184" y="340" width="250" height="86" rx="10" fill="#ffffff" stroke="#1d2026" stroke-width="1.4"/>
+<text class="m" x="198" y="359" font-size="10.5" font-weight="600" fill="#6b7280" text-anchor="start" letter-spacing="1.1">RUNES-1 ANSWER</text>
+<text class="m" x="198" y="379" font-size="13.5" font-weight="600" fill="#1d2026" text-anchor="start">AtomicGraphDiff</text>
+<text class="m" x="420" y="379" font-size="11.5" font-weight="400" fill="#6b7280" text-anchor="end">3 ops</text>
+<circle cx="203" cy="395" r="3.2" fill="#1d2026"/>
+<text x="213" y="399" font-size="12.5" font-weight="400" fill="#1d2026" text-anchor="start">verify() 11 of 11 passed</text>
+<text x="198" y="417" font-size="11.5" font-weight="400" fill="#6b7280" text-anchor="start">applied as v9, drafts kept</text>
+<rect x="450" y="340" width="220" height="86" rx="10" fill="#ffffff" stroke="#cfd4db" stroke-width="1.3"/>
+<text x="464" y="359" font-size="12.5" font-weight="600" fill="#1d2026" text-anchor="start">Assets</text>
+<rect x="464" y="371" width="86" height="7" rx="3.5" fill="#e4e7ec"/>
+<rect x="566" y="371" width="46" height="7" rx="3.5" fill="#e4e7ec"/>
+<rect x="626" y="371" width="30" height="7" rx="3.5" fill="#1d2026"/>
+<rect x="464" y="387" width="86" height="7" rx="3.5" fill="#e4e7ec"/>
+<rect x="566" y="387" width="46" height="7" rx="3.5" fill="#e4e7ec"/>
+<rect x="626" y="387" width="30" height="7" rx="3.5" fill="#1d2026"/>
+<rect x="464" y="403" width="86" height="7" rx="3.5" fill="#e4e7ec"/>
+<rect x="566" y="403" width="46" height="7" rx="3.5" fill="#e4e7ec"/>
+<rect x="626" y="403" width="30" height="7" rx="3.5" fill="#1d2026"/>
+<rect x="184" y="436" width="486" height="44" rx="22" fill="#ffffff" stroke="#1d2026" stroke-width="1.4"/>
+<g transform="translate(200 450)" fill="#1d2026"><path d="M0 8 2.5 5.5Q3.5 5.5 4 5L5 7.6Q4 8 2 8ZM8 3Q9.5 1 11 1H16L13.5 3.5C11 3.5 10.5 3.5 9 5Z"/><path d="M0 3.5 2.5 1C6.2 1 7 4.5 8 6.7L6 9Q4.5 3.5 1 3.5ZM8.2 13 10 10.8Q11.3 12.5 13 12.5H16L13.5 15Q10 15 8.2 13Z"/><path d="M0 15 2.5 12.5C7 12.5 6.3 5.5 13 5.5H16L13.5 8C8.5 8 10 15 2.5 15Z"/></g>
+<rect x="228" y="446" width="58" height="24" rx="12" fill="#e9f3ed"/>
+<circle cx="241" cy="458" r="3" fill="#1d2026"/>
+<text class="m" x="249" y="462" font-size="11.5" font-weight="600" fill="#1d2026" text-anchor="start">v9 live</text>
+<text x="302" y="462" font-size="12.5" font-weight="400" fill="#6b7280" text-anchor="start">Describe a change to this app</text>
+<g transform="translate(578 449) scale(0.5)" fill="none" stroke="#6b7280" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><path d="M12 19v3"/></g>
+<rect x="608" y="446" width="48" height="24" rx="12" fill="#1d2026"/>
+<text x="632" y="462" font-size="11.5" font-weight="600" fill="#ffffff" text-anchor="middle">Run</text>
+<circle cx="566" cy="438" r="11" fill="#1d2026"/><text class="m" x="566" y="442.5" font-size="12.5" font-weight="600" fill="#ffffff" text-anchor="middle">1</text>
+<circle cx="424" cy="348" r="11" fill="#1d2026"/><text class="m" x="424" y="352.5" font-size="12.5" font-weight="600" fill="#ffffff" text-anchor="middle">2</text>
+<circle cx="224" cy="444" r="11" fill="#1d2026"/><text class="m" x="224" y="448.5" font-size="12.5" font-weight="600" fill="#ffffff" text-anchor="middle">3</text>
+<circle cx="662" cy="196" r="11" fill="#1d2026"/><text class="m" x="662" y="200.5" font-size="12.5" font-weight="600" fill="#ffffff" text-anchor="middle">4</text>
+<circle cx="140" cy="258" r="11" fill="#1d2026"/><text class="m" x="140" y="262.5" font-size="12.5" font-weight="600" fill="#ffffff" text-anchor="middle">5</text>
+<circle cx="735" cy="22" r="11" fill="#1d2026"/><text class="m" x="735" y="26.5" font-size="12.5" font-weight="600" fill="#ffffff" text-anchor="middle">1</text>
+<text x="756" y="27" font-size="15.5" font-weight="600" fill="#1d2026" text-anchor="start">The bar</text>
+<text x="756" y="50" font-size="14" font-weight="400" fill="#6b7280" text-anchor="start">one sentence, typed or spoken;</text>
+<text x="756" y="70" font-size="14" font-weight="400" fill="#6b7280" text-anchor="start">the only new UI to learn</text>
+<circle cx="735" cy="86" r="11" fill="#1d2026"/><text class="m" x="735" y="90.5" font-size="12.5" font-weight="600" fill="#ffffff" text-anchor="middle">2</text>
+<text x="756" y="91" font-size="15.5" font-weight="600" fill="#1d2026" text-anchor="start">The answer</text>
+<text x="756" y="114" font-size="14" font-weight="400" fill="#6b7280" text-anchor="start">Runes-1 returns one typed diff,</text>
+<text x="756" y="134" font-size="14" font-weight="400" fill="#6b7280" text-anchor="start">never code. verify() checks it</text>
+<text x="756" y="154" font-size="14" font-weight="400" fill="#6b7280" text-anchor="start">before anything changes</text>
+<circle cx="735" cy="170" r="11" fill="#1d2026"/><text class="m" x="735" y="174.5" font-size="12.5" font-weight="600" fill="#ffffff" text-anchor="middle">3</text>
+<text x="756" y="175" font-size="15.5" font-weight="600" fill="#1d2026" text-anchor="start">The version</text>
+<text x="756" y="198" font-size="14" font-weight="400" fill="#6b7280" text-anchor="start">apply() writes vN+1 in one</text>
+<text x="756" y="218" font-size="14" font-weight="400" fill="#6b7280" text-anchor="start">SQLite transaction. The chip</text>
+<text x="756" y="238" font-size="14" font-weight="400" fill="#6b7280" text-anchor="start">opens history and rollback</text>
+<circle cx="735" cy="254" r="11" fill="#1d2026"/><text class="m" x="735" y="258.5" font-size="12.5" font-weight="600" fill="#ffffff" text-anchor="middle">4</text>
+<text x="756" y="259" font-size="15.5" font-weight="600" fill="#1d2026" text-anchor="start">The canvas</text>
+<text x="756" y="282" font-size="14" font-weight="400" fill="#6b7280" text-anchor="start">blocks draw from the graph</text>
+<text x="756" y="302" font-size="14" font-weight="400" fill="#6b7280" text-anchor="start">and live data; drafts stay</text>
+<circle cx="735" cy="318" r="11" fill="#1d2026"/><text class="m" x="735" y="322.5" font-size="12.5" font-weight="600" fill="#ffffff" text-anchor="middle">5</text>
+<text x="756" y="323" font-size="15.5" font-weight="600" fill="#1d2026" text-anchor="start">The shell</text>
+<text x="756" y="346" font-size="14" font-weight="400" fill="#6b7280" text-anchor="start">navigation and brand come</text>
+<text x="756" y="366" font-size="14" font-weight="400" fill="#6b7280" text-anchor="start">from the same graph</text>
+</svg>
