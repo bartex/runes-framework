@@ -4,9 +4,9 @@ description: The Runes flow in one diagram, with links to the request trace and 
 order: 2
 ---
 
-One sentence in the bar becomes one diff. The model writes the diff; `verify()` decides whether
-it is allowed; apply writes a new version in one transaction; rollback restores an earlier version
-and discards newer ones.
+One sentence in the bar becomes one diff. The model writes the diff. `verify()` decides whether
+it is allowed. Apply writes a new version in one transaction. Rollback restores an earlier
+version and discards newer ones.
 
 ## The flow
 
@@ -59,9 +59,8 @@ and discards newer ones.
 
 ## Next
 
-- **[Trace one request](../guides/trace-a-request.mdx)**. The Work Orders request step by step,
-  with the real snapshot, DOM tree, diff, verify result and rollback.
-- **[Graph and diff](graph-and-diff.mdx)**. The Application Graph and all 11 operations.
-- **[Verify](verify.mdx)**. The 11 checks and every error code.
-- **[Guards](guards.mdx)**. Three guard types and which writes enforce them.
-- **[ARCHITECTURE.md](../ARCHITECTURE.md)**. The runtime contract: browser, server, SQLite and model.
+- **[Trace one request](../guides/trace-a-request.mdx)**: the Work Orders request step by step.
+- **[Graph and diff](graph-and-diff.mdx)**: the Application Graph and all 11 operations.
+- **[Verify](verify.mdx)**: the 11 checks and every error code.
+- **[Guards](guards.mdx)**: the three guard types and which writes enforce them.
+- **[ARCHITECTURE.md](../ARCHITECTURE.md)**: the runtime contract.

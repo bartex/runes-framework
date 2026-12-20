@@ -4,65 +4,35 @@ description: Run Runes-1 on a hosted LLM provider with an API key, or self-host 
 order: 18
 ---
 
-Runes is built to call one model, **Runes-1 30B**. It is a fine-tune of
-`meta-models/Muse-Glimmer-30B` (LoRA r=16 SFT, then out-of-distribution offline GRPO), merged into
-full BF16 weights and released on Hugging Face:
-https://huggingface.co/bartdarebel/runes-1-30b. On the 28 held-out `runes-bench` scenarios it
-scores 100% JSON valid, 96.43% verify pass and 89.29% intent pass; served FP8 with vLLM 0.35.0
-on one Modal H200 it answers with a p50 of 1.85 s, a p95 of 5.01 s and 70.7 output tok/s. Saved
-runs are in `model/bench/results/`; details are in `model/MODEL_CARD.md` and the root `README.md`.
+Runes calls one model, **Runes-1 30B**. It is a fine-tune of `meta-models/Muse-Glimmer-30B` (LoRA
+r=16 SFT, then offline GRPO), merged into BF16 weights on Hugging Face:
+[bartdarebel/runes-1-30b](https://huggingface.co/bartdarebel/runes-1-30b). On 28 held-out
+scenarios it scores 100% JSON valid, 96.43% verify pass and 89.29% intent pass. Served FP8 with
+vLLM on one H200: p50 1.85 s, p95 5.01 s, 70.7 output tok/s.
 
-Runes uses one OpenAI-compatible chat client, so it also works with any hosted LLM provider that
-offers an OpenAI-compatible API, and with any OpenAI-compatible model server. There are three
-modes:
+The client is a plain OpenAI-compatible chat client, so any compatible provider or server works.
 
 | Mode | How it is picked | Model calls |
 | ---- | ---------------- | ----------- |
-| Hosted provider | The default endpoint, plus a provider API key | Live |
-| Self-hosted | `RUNES_MODEL_BASE_URL` points at a non-hosted server | Live, no key needed |
-| Offline demo | The default endpoint and no key | None, the four presets still run |
-
-## Hosted provider
-
-Set the provider API key in `framework/.env` (or the environment). See `framework/.env.example`
-for the variable names. That is the whole setup. The base URL stays at its default, the hosted
-provider's OpenAI-compatible endpoint. The connection label reads **Fireworks SMI**, and live
-compile is on.
-
-Test it:
-
-```bash
-curl -s -X POST http://localhost:3000/api/compile \
-  -H 'content-type: application/json' -b cookies.txt \
-  -d '{"prompt":"Highlight the active alarms panel","expectedVersion":1}' \
-  | jq '{mode, modelId, ok: .verification.ok}'
-```
-
-A live reply has `mode: "live"` and a `modelId`. The diff is verified before the response returns.
-
-Any base URL other than the default is treated as self-hosted. To call another hosted provider,
-set `RUNES_MODEL_BASE_URL` to its OpenAI-compatible base URL and put its key in
-`RUNES_MODEL_API_KEY`. The connection label reads **Self-hosted SLM** in that case.
+| Hosted Fireworks | Default endpoint plus `FIREWORKS_API_KEY` | Live |
+| Self-hosted | `RUNES_MODEL_BASE_URL` points anywhere else | Live, no key needed |
+| Offline | Default endpoint, no key | None, the demo presets still run |
 
 ## Self-hosted
 
-Serve the model yourself and point Runes at it:
-
 ```bash
 RUNES_MODEL_BASE_URL=http://localhost:8000/v1
+RUNES_SLM_MODEL=runes-1-30b
 ```
 
-No API key is needed. The provider API key is never sent to a self-hosted endpoint. If your own
-server needs auth, set `RUNES_MODEL_API_KEY` and it is sent as `Authorization: Bearer <key>`.
-The connection label reads **Self-hosted SLM**, and live compile is on.
+No key needed. `FIREWORKS_API_KEY` is never sent to a self-hosted endpoint. If your server needs
+auth, set `RUNES_MODEL_API_KEY` and it is sent as `Authorization: Bearer <key>`. The router posts
+to `<RUNES_MODEL_BASE_URL>/chat/completions`, so the base URL should end at `/v1`.
 
-The router posts to `<RUNES_MODEL_BASE_URL>/chat/completions`, so the base URL should end at `/v1`
-(or whatever prefix your server uses before `/chat/completions`).
+### vLLM (FP8)
 
-### vLLM (merged model, FP8)
-
-The released checkpoint is the merged BF16 model (13 safetensors shards, about 55.5 GB), so no
-adapter is loaded separately. Serve it on one H200 or H100 with online FP8 quantization:
+The released checkpoint is the merged BF16 model (13 shards, about 55.5 GB), so no adapter is
+loaded separately. Serve it on one H200 or H100:
 
 ```bash
 vllm serve bartdarebel/runes-1-30b \
@@ -76,71 +46,58 @@ vllm serve bartdarebel/runes-1-30b \
   --port 8000
 ```
 
-Drop `--quantization fp8` to serve the BF16 weights. Then:
-
-```bash
-RUNES_MODEL_BASE_URL=http://localhost:8000/v1
-RUNES_SLM_MODEL=runes-1-30b
-```
-
-`RUNES_SLM_MODEL` is the model name Runes sends in the request. It matches the
-`--served-model-name` value above. No API key.
-
-The repo also has a LoRA adapter recipe for vLLM (`--enable-lora`) in
-`model/export/SELF_HOSTING.md`, and `model/serve/modal_vllm.py` shows the Modal H200 FP8
-deployment used for the benchmark.
+Drop `--quantization fp8` to serve BF16. The connection label reads **Self-hosted SLM**.
 
 ### SGLang
 
-Serve the merged model on SGLang:
-
 ```bash
-python -m sglang.launch_server \
-  --model-path bartdarebel/runes-1-30b \
-  --port 30000
+python -m sglang.launch_server --model-path bartdarebel/runes-1-30b --port 30000
 ```
 
-Then:
+Then set `RUNES_MODEL_BASE_URL=http://localhost:30000/v1`. Set `RUNES_SLM_MODEL` to the model name
+your server exposes; flag names differ between SGLang versions, so check its docs.
+
+## Hosted Fireworks
+
+Leave `RUNES_MODEL_BASE_URL` at its default `https://api.fireworks.ai/inference/v1`, set
+`FIREWORKS_API_KEY`, and set `RUNES_SLM_MODEL` to a model id on your account. The connection
+label reads **Fireworks SMI**.
+
+The key rule: `FIREWORKS_API_KEY` is only sent when the base URL is `https` and the host is
+`fireworks.ai` or a subdomain. Any other URL, including Fireworks over plain `http`, is treated
+as self-hosted and receives `RUNES_MODEL_API_KEY` only. To call another hosted provider, point
+`RUNES_MODEL_BASE_URL` at it and put its key in `RUNES_MODEL_API_KEY`.
+
+Test a live compile:
 
 ```bash
-RUNES_MODEL_BASE_URL=http://localhost:30000/v1
-RUNES_SLM_MODEL=runes-1-30b
+curl -s -X POST http://localhost:3000/api/compile \
+  -H 'content-type: application/json' -b cookies.txt \
+  -d '{"prompt":"Highlight the active alarms panel","expectedVersion":1}' \
+  | jq '{mode, modelId, ok: .verification.ok}'
 ```
-
-SGLang exposes an OpenAI-compatible API at `/v1`. Set `RUNES_SLM_MODEL` to the model name your
-server exposes (often the path, or a `--served-model-name` value if your SGLang version supports
-it); the flag names differ between SGLang versions, so check its docs.
 
 ## Voice input (STT)
 
-Voice input is optional and off by default. Set `RUNES_STT_BASE_URL` to the base address of an
-OpenAI-compatible transcription endpoint that runs `Systran/faster-whisper-small.en`. The client
-appends `/v1/audio/transcriptions`, so the base address is the origin, without `/v1`:
+Optional and off by default. Set `RUNES_STT_BASE_URL` to the origin of an OpenAI-compatible
+transcription endpoint running `Systran/faster-whisper-small.en`:
 
 ```bash
 RUNES_STT_BASE_URL=https://<your-stt-endpoint>
 ```
 
-The Modal app in `model/serve/modal_vllm.py` serves this endpoint next to the vLLM server. If
-your STT server needs auth, set `RUNES_MODEL_API_KEY` and it is sent as `Authorization: Bearer
-<key>`. `FIREWORKS_API_KEY` is never sent to the STT endpoint. With the variable unset the
-Connection card shows **Voice STT: Not configured** and `/api/transcribe` returns `503
-stt_not_configured`.
-
-The endpoint is English only, accepts audio up to 10 MB, and times out after 25 seconds. In the
-bar, `Cmd Shift M` (`Ctrl Shift M` elsewhere) turns voice input on and starts recording, and
-recording stops by itself after 1.5 seconds of silence. Details are in
+The client appends `/v1/audio/transcriptions`, so leave `/v1` off. The Modal app in
+`model/serve/modal_vllm.py` serves this next to vLLM. `RUNES_MODEL_API_KEY` is sent as the bearer
+token if set; `FIREWORKS_API_KEY` never is. English only, 10 MB max, 25 second timeout. When
+unset, the Connection card shows **Voice STT: Not configured**. See
 [The Runes panel](getting-started/panel.mdx#voice-input).
 
 ## Offline mode
 
-With no provider API key and the default endpoint, Runes runs in **Offline** mode. The four
-presets still work and are labelled **Offline preset**. A live compile returns `400
-live_unavailable`. The connection label says **Offline**.
+With no key and the default endpoint, Runes runs **Offline**. The demo presets still work and a
+live compile returns `400 live_unavailable`.
 
-## What the model receives and sends
-
-Request body:
+## What the model receives
 
 ```json
 {
@@ -155,18 +112,14 @@ Request body:
 }
 ```
 
-- `reasoning_effort: "low"` is added when the model id contains the `muse-glimmer` substring (the
-  default model id in `framework/.env.example`). Other model names get no extra request options.
+- `reasoning_effort: "low"` is added only when the model id contains `muse-glimmer`.
 - The request times out after 25 seconds.
-- The reply must contain a JSON object with `summary` and `ops`. `<think>` blocks are stripped
-  before parsing. The router tries `JSON.parse` on the whole reply, then extracts the first
-  balanced `{...}` object, so a `to=user` channel prefix in raw vLLM output is tolerated. If no
-  JSON is found, compile returns `422 invalid_model_output`.
-- The provider's raw error body is logged on the server and never returned to the client.
+- The reply must contain JSON with `summary` and `ops`. `<think>` blocks are stripped. The router
+  tries `JSON.parse` on the whole reply, then extracts the first balanced `{...}`, so a `to=user`
+  prefix in raw vLLM output is tolerated. No JSON returns `422 invalid_model_output`.
+- Provider error bodies are logged on the server, never returned to the client.
 
 ## Rate limits
-
-Live compiles use an in-memory limiter:
 
 | Limit | Value |
 | ----- | ----- |
@@ -174,43 +127,34 @@ Live compiles use an in-memory limiter:
 | Concurrent live compiles per session | 2 |
 | Global live compiles | 300 per 10 minutes |
 
-Preset compiles are not rate limited. When a limit is hit, the response is `429 rate_limited`
-with a `Retry-After` header and `details.retryAfterSeconds`.
-
-The limiter lives in one server process. Clearing cookies starts a new session with a fresh
-per-session budget. Restarting the server resets all limits. A multi-instance deployment needs a
-shared store.
+Presets are not rate limited. A hit returns `429 rate_limited` with `Retry-After`. The limiter is
+in memory per process; a multi-instance deployment needs a shared store.
 
 ## Compile errors
 
 | Status | Code | Cause |
 | ------ | ---- | ----- |
-| 400 | `invalid_request` | Compile body fails validation |
+| 400 | `invalid_request` | Body fails validation |
 | 400 | `unknown_preset` | `presetId` is not one of the four presets |
 | 400 | `offline_no_preset` | Preset mode without a `presetId` |
 | 400 | `live_unavailable` | Live mode with no key and no self-hosted URL |
 | 409 | `version_conflict` | `expectedVersion` is stale |
 | 409 | `preset_not_applicable` | Preset needs an entity the graph does not have |
-| 422 | `invalid_model_output` | The model reply was not parseable JSON |
+| 422 | `invalid_model_output` | Reply was not parseable JSON |
 | 429 | `rate_limited` | A rate limit was hit |
-| 499 | `model_aborted` | The client cancelled the request |
-| 502 | `model_network` | The endpoint could not be reached |
-| 502 | `model_upstream_status` | The provider answered non-2xx. `details.upstreamStatus` has the code |
+| 499 | `model_aborted` | Client cancelled the request |
+| 502 | `model_network` | Endpoint unreachable |
+| 502 | `model_upstream_status` | Provider answered non-2xx |
 | 504 | `model_timeout` | No answer within 25 seconds |
-
-Full request and response shapes are in
-[Records, actions and compile](api-reference/records-actions-compile.mdx). For the production
-build, database path, HTTPS cookie requirement and security model, see [Deploying](deploying.mdx).
 
 ## Self-hosted checklist
 
 - Is `<RUNES_MODEL_BASE_URL>/chat/completions` reachable?
 - Does the server answer within 25 seconds?
-- Does the reply contain a JSON object with `summary` and `ops`?
-- Does the server honour `temperature` and `max_tokens`? Runes sends both.
-- Does the server accept `reasoning_effort`? Runes sends it only for a model id that contains
-  `muse-glimmer`. If your server rejects it, serve the model under a name without that
-  substring (for example `runes-1-30b`, as in the command above).
-- For voice input, is `<RUNES_STT_BASE_URL>/v1/audio/transcriptions` reachable? The client
-  appends `/v1/audio/transcriptions` to the base URL, so the base URL is the origin, without
-  `/v1`.
+- Does the reply contain JSON with `summary` and `ops`?
+- Does the server accept `reasoning_effort`? Runes sends it only for model ids containing
+  `muse-glimmer`; serve as `runes-1-30b` to avoid it.
+- For voice, is `<RUNES_STT_BASE_URL>/v1/audio/transcriptions` reachable?
+
+Full request shapes are in [Records, actions and compile](api-reference/records-actions-compile.mdx).
+For production setup see [Deploying](deploying.mdx).

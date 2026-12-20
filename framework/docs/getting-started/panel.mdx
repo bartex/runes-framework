@@ -4,176 +4,106 @@ description: Use the bar at the bottom of the app: request field, version chip a
 order: 5
 ---
 
-Here is one change from the bar to a live version and back. Type a sentence in the bar at the
-bottom, press Enter or click **Run**, read the three result tabs, click **Activate as v2**, then
-click **Roll back to v1** in the green banner:
+All Runes controls live in one floating bar at the bottom, so the host app stays untouched. Type a
+sentence, press Enter, activate the diff, and roll back in one click when you want.
 
 ```
 Add a Work Orders module linked to alarms, require a root cause before a work order can be closed, put it on the dashboard and in the side navigation.
 ```
 
-The Work Orders module appears on the dashboard and in the sidebar. One click removes it again.
-
 ## The bar
 
-The bar sits at the bottom center of the screen. From left to right:
+From left to right:
 
 | Part | What it does |
 | ---- | ------------ |
-| State icon | A small icon whose colour shows what Runes is doing (see below) |
+| State icon | Colour shows what Runes is doing (see below) |
 | Version chip | Shows `vN live`. Click it to open the version history |
-| Request field | Type the change. `Cmd K` (or `Ctrl K`) opens the bar and focuses it. A microphone button sits inside when the Voice input switch is on |
-| Run | Sends the request. Disabled while the field is empty or a request is running |
-| More | Opens the More menu. A small dot shows the connection state |
-| Minimize | Collapses the bar to the Shuttle mark in the bottom center. Click the mark or press `Cmd K` to open it again |
+| Request field | Type the change. `Cmd K` (`Ctrl K`) opens the bar and focuses it |
+| Run | Sends the request |
+| More | Opens the More menu. A dot shows the connection state |
+| Minimize | Collapses the bar to the Shuttle mark. Click the mark or press `Cmd K` to reopen |
 
-When the field is empty and no drawer or menu is open, clicking outside the bar also minimizes it.
-The bar stays open while a request is running, while voice is recording or transcribing, and while
-a drawer or menu is open. The Minimize button is disabled while voice is recording or transcribing.
+The bar also minimizes on its own when idle, the field is empty, and no drawer or menu is open.
+It stays open while a request or voice recording is running.
 
-The bar has no preset buttons and no model name. The four demo presets live in the Ideas popover.
-When a live request fails, the error banner offers **Run the instant preset instead**.
+While the field is empty, an **Ideas** popover lists up to four suggestions. In Offline mode they
+are the demo presets that fit the current graph, tagged `instant`. With a live model they come
+from the current graph, records and telemetry, and have no tag. Click one, then press Enter.
 
-While the field is focused and empty, an **Ideas** popover lists up to four suggestions for the
-current app. In offline demo mode they are the demo presets that fit the current graph, each with
-an `instant` tag; a preset that needs an entity the graph does not have yet is hidden. With a
-live model connected, the ideas come from the current graph, records and telemetry (for example
-an unplotted metric or a missing workflow) and carry no tag. Click one to fill the field, then
-press Enter to run it.
+## Inspect and pins
 
-## Views, pins and inspect
+- **Inspect** (crosshair button) lets you click any block, table, nav item or action to pin its
+  rune id to the next request. Click it again to unpin. The chip has an x to clear it.
+- **Evolve** on a table row pins that record instead. Both pins can be sent together.
+- A successful activation clears the pin.
 
-- The header breadcrumb shows the brand name, a chevron, then the current view label: `Overview`
-  on the dashboard, the entity label on an entity view, or the nav item label.
-- A sidebar item that targets an entity opens a full-screen table view of that entity's records.
-  It shows the same table as an entity table block with all fields (capped at 6 columns) and the
-  entity's non-create actions. Clicking **Overview** or any dashboard nav item returns to the
-  dashboard.
-- **Evolve** on an alarm or entity table row pins that record as context for the bar. The bar
-  shows `evolve · <record label> (<entityId>)`, and the next request sends
-  `selected_record_id`.
-- With **Inspect** on, hovering a panel shows its rune id with `click to pin`. Clicking pins the
-  rune id as `selected_rune_id` for the next request; clicking the same panel again unpins it.
-  Pinning a record with **Evolve** clears the rune pin. Pinning a rune keeps a pinned record, so
-  both `targetRuneId` and `selectedRecordId` can be sent together.
-- While **Inspect** is on, the header controls and the bottom bar are ignored: clicks on them do
-  not pin a rune id.
+## Result drawer
 
-## State icon
+After **Run**, a drawer opens above the bar with the diff summary, op count and latency:
 
-The icon at the left of the bar changes colour with the state:
+- **Inspect**: snapshot size, DOM node count, mode (Live model or Instant preset), latency and
+  throughput. Expand to see exactly what the model received.
+- **Verify**: the 11 checks with a dot each, any errors as `code` plus message, and the op list.
+- **Activate**: **Activate as vN+1** and **Auto-activate when verify() passes**. The button
+  stays disabled until `verify()` passes.
 
-| State | Colour | When |
-| ----- | ------ | ---- |
-| Idle | Dark green | Nothing is running |
-| Working | Soft green | A request is running, or voice is recording or transcribing |
-| Failed | Red | The last request returned an error |
-| Done | Green | A change was activated |
-
-## The result drawer
-
-After **Run**, a drawer opens above the bar. The title is the diff summary, with the operation
-count and latency below it. Three tabs sit under the title:
-
-- **Inspect** shows the snapshot size in tokens, the DOM node count, the starting version, the
-  mode (**Live model** or **Instant preset**), latency and throughput. Expand **Snapshot and live
-  DOM tree** to read exactly what the model received.
-- **Verify** lists the 11 checks with a dot per check (green passed, red failed, grey skipped),
-  then any errors as `code` plus message. Expand the operations list to see the diff ops.
-- **Activate** holds the **Activate as vN+1** button and the **Auto-activate when verify()
-  passes** checkbox. The button stays disabled until `verify()` passes.
-
-When the diff fails verify, the drawer opens on the Verify tab. When the request itself fails,
-a red banner shows the error. If the request came from a preset idea in Live model mode, the
-banner offers **Run the instant preset instead**.
-
-After activation, a green banner appears at the top of the drawer:
+If verify fails, the drawer opens on Verify. After activation a green banner appears:
 
 ```
 v2 is live        [Roll back to v1]
 ```
 
-The **Roll back to v1** button rolls back in one click. The drawer can also close itself after an
-activation. The **Auto-hide result** setting picks the delay: `Off`, `3s` (default), `5s` or
-`10s`. Hovering over the drawer keeps it open.
+The drawer can close itself after activation. **Auto-hide result** picks `Off`, `3s` (default),
+`5s` or `10s`; hovering keeps it open.
 
-## Version chip and history
+## Versions and rollback
 
-The chip in the bar always shows the live version, for example `v2 live`. Click it to open the
-version history. It lists every version newest first:
+The version chip opens the history, newest first. The current version has a `vN live` badge,
+the first carries `seed`, and every other version has a **Roll back** button.
 
-- The current version has a green `vN live` badge and a `current` mark.
-- The first version carries `· seed`.
-- Every other version has a **Roll back** button.
-
-Rollback is a true rollback. It restores the version you picked and discards every newer version
-from the history. Rolling back to `v1` from `v2` leaves only `v1`, with the `v1` content, and
-`v2` cannot be restored afterwards. The sheet notes this: `Rolling back returns to that version
-and discards every newer version.`
-
-If the rollback would delete records, the history asks first:
+Rollback is a true rollback: it restores the version you picked and discards every newer one.
+Rolling back to `v1` from `v2` leaves only `v1`; `v2` cannot be restored afterwards. If the
+rollback would delete records of an entity the older version does not have, it asks first:
 
 ```
-Rolling back to v1 discards newer versions and removes 2 work_order records.        [Keep] [Roll back]
+Rolling back to v1 discards newer versions and removes 2 work_order records.   [Keep] [Roll back]
 ```
-
-Records are deleted only when their type is not in the restored version. If no records would be
-lost, the rollback runs straight away.
 
 ## The More menu
 
-The **More** button opens a panel. The **Connection** card sits first, followed by the settings:
+The **Connection** card comes first, followed by the settings:
 
-- **Connection** card: the mode label with a status dot and a **Test connection** button, then
-  four rows: **Model**, **Endpoint**, **Voice STT** and **Last reply**. The mode label is one of
-  **Fireworks SMI**, **Self-hosted SLM** or **Offline**. The same label appears as a chip in the
-  header. **Voice STT** reads **Not configured** when `RUNES_STT_BASE_URL` is unset, or
-  `faster-whisper-small.en (EN)` when it is set. **Last reply** shows the last compile latency in
-  ms, or `-` before the first reply.
-- **Auto-activate**: a switch. When on, a change that passes the checks is activated without a
-  click.
-- **Auto-hide result**: picks how long the result drawer stays open after an activation: `Off`,
-  `3s` (default), `5s` or `10s`. Hovering over the drawer keeps it open.
-- **Voice input (English · ⌘⇧M)**: a switch, off by default. When on, a microphone button appears
-  in the request field. The line under the switch reads "Whisper STT. The shortcut turns it on
-  and starts speaking."
-- **Version history**: opens the same history as the version chip.
-- **Reset demo data**: asks first. Reset restores the demo data and clears versions `v2` to `vN`.
-  This cannot be undone. The header keeps its own **Reset demo** button, next to the mode chip
-  and the **Inspect** button.
+- **Connection**: mode label (**Fireworks SMI**, **Self-hosted SLM** or **Offline**), **Test
+  connection**, then Model, Endpoint, Voice STT and Last reply.
+- **Auto-activate**: activate a passing diff without a click.
+- **Auto-hide result**: `Off`, `3s` (default), `5s` or `10s`.
+- **Voice input (English, Cmd Shift M)**: off by default. Turns on the microphone button.
+- **Version history** and **Reset demo data** (asks first; clears versions `v2` to `vN`).
 
-`Esc` closes the topmost layer: it cancels voice input first, then More, then a panel, then the
-result drawer.
+`Esc` closes the topmost layer: voice first, then More, a panel, or the drawer.
 
 ## Voice input
 
-Voice input is off by default. Turn on **More -> Voice input** to show the microphone button in
-the request field, or press `Cmd Shift M` (`Ctrl Shift M` on other systems). The shortcut turns
-the switch on, opens the bar and starts recording. Press it again while recording to stop.
+Voice is off by default. Turn on **More -> Voice input**, or press `Cmd Shift M` (`Ctrl Shift M`
+elsewhere). The shortcut turns the switch on, opens the bar and starts recording. Press again to
+stop.
 
-Recording:
+- Recording shows a timer, level bars and **Listening**.
+- It stops by itself after 1.5 seconds of silence, once speech has started. **Stop** ends it
+  sooner. **Cancel** or `Esc` discards it.
+- When the text arrives it is added to the field with a `Voice` badge. Edit it, then press Enter.
 
-- A timer counts up from `0:00`, twelve level bars move, and the label reads **Listening**.
-- The recording stops by itself after 1.5 seconds of silence, once speech has started. **Stop**
-  ends it sooner. **Cancel** or `Esc` throws it away.
-- While the audio is converted the field shows **Transcribing the speech to text**.
-- When the text arrives it is appended to the field, with a small `Voice` badge. Nothing runs
-  yet. Edit the text if needed, then press Enter or click **Run**.
-
-Transcription runs on the server. The browser posts the audio to `POST /api/transcribe`, and the
-server forwards it to `<RUNES_STT_BASE_URL>/v1/audio/transcriptions` with the model
-`Systran/faster-whisper-small.en`. It is English only, accepts audio up to 10 MB, and times out
-after 25 seconds. If `RUNES_STT_BASE_URL` is unset the bar says "Voice transcription endpoint is
-not configured. Set RUNES_STT_BASE_URL." When nothing was captured it says "Voice input could not
-capture speech. Type the request instead." Browser capture errors (no microphone, blocked
-permission) show their own notice in the bar. Audio goes only to the endpoint you configure, not
-to the Runes server.
+Transcription runs on the server: the browser posts audio to `POST /api/transcribe`, and the
+server forwards it to `<RUNES_STT_BASE_URL>/v1/audio/transcriptions` with
+`Systran/faster-whisper-small.en`. English only, 10 MB max, 25 second timeout. Audio goes only to
+the endpoint you configure.
 
 ## Keyboard shortcuts
 
 | Key | Action |
 | --- | ------ |
 | `Cmd K` or `Ctrl K` | Open the bar and focus the request field |
-| `Cmd Shift M` or `Ctrl Shift M` | Turn voice input on and start recording; press again to stop |
-| `Enter` | Run the request in the field |
-| `Esc` | Cancel voice, or close More, a panel or the result drawer |
+| `Cmd Shift M` or `Ctrl Shift M` | Turn voice on and start recording; press again to stop |
+| `Enter` | Run the request |
+| `Esc` | Cancel voice, or close More, a panel or the drawer |

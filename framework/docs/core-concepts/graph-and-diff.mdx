@@ -4,57 +4,38 @@ description: The Application Graph is one JSON document. An Atomic Graph Diff is
 order: 6
 ---
 
+The Application Graph is one JSON document per version. An Atomic Graph Diff is one JSON change
+to it. Both are defined by Zod schemas in `src/lib/runes/schema.ts`.
+
 ## The Application Graph
 
-The graph is one JSON document per version. `AppGraphSchema` in `src/lib/runes/schema.ts` defines
-it.
+| Key | What it holds |
+| --- | ------------- |
+| `id`, `version`, `name`, `domain` | Identity. `version` starts at 1 |
+| `entities` | Typed records. Each entity has at least one field |
+| `relations` | A `reference` field pointing at another entity (`many_to_one` or `one_to_one`) |
+| `actions` | `create`, `update` or `transition`, with guards |
+| `dashboardBlocks` | Five block types on a 12-column grid |
+| `theme` | Ten colours, `radius` and `density` |
+| `navigation` | Brand, sidebar settings and nav items with icons and badges |
+| `surfaces` | Style overrides keyed by a registered rune id |
 
-| Key               | What it holds                                                                 |
-| ----------------- | ----------------------------------------------------------------------------- |
-| `id`, `version`, `name`, `domain` | Identity. `version` starts at 1                             |
-| `entities`        | Typed records. Each entity has at least one field                             |
-| `relations`       | A `reference` field pointing at another entity (`many_to_one` or `one_to_one`) |
-| `actions`         | `create`, `update` or `transition`, with guards                               |
-| `dashboardBlocks` | Five block types on a 12-column grid                                          |
-| `theme`           | Ten colours, `radius` and `density`                                           |
-| `navigation`      | Brand, sidebar settings and nav items with icons and badges                   |
-| `surfaces`        | Style overrides keyed by a registered rune id                                 |
-
-Every object is a Zod `strictObject`. One unknown key is a schema error, so nothing extra slips
-in.
+Every object is a strict Zod object. One unknown key is a schema error.
 
 ### Field types
 
-| Type        | Accepts                                                    |
-| ----------- | ---------------------------------------------------------- |
-| `string`    | Any string                                                 |
-| `number`    | A finite number                                            |
-| `boolean`   | `true` or `false`                                          |
-| `enum`      | A string in `enumValues`                                   |
-| `datetime`  | A string `Date.parse` understands                          |
-| `reference` | A non-empty record id string                               |
-
-Rules: `enum` needs `enumValues`; other types must not have it. A required field cannot default
-to an empty value. A default must fit the type. `null` is allowed only for optional fields.
-
-### Ids and limits
-
-- Ids: `^[a-z][a-z0-9_]{0,63}$` (lowercase letters, digits, underscores, start with a letter).
-- Colours: `#RRGGBB`.
-- Diff: 1 to 50 ops, `summary` 1 to 280 characters.
-- Canvas: 12 columns.
+`string`, `number`, `boolean`, `enum` (needs `enumValues`), `datetime`, `reference`.
+Ids match `^[a-z][a-z0-9_]{0,63}$`. Colours are `#RRGGBB`. A diff holds 1 to 50 ops.
 
 ### Block types
 
-| Type           | Needs                                  | `config` keys |
-| -------------- | -------------------------------------- | ------------- |
-| `timeseries`   | `metricKey`                            | `unit`, `threshold`, `color` |
-| `kpi`          | `metricKey` or `entityId`              | `aggregate` (`count`, `latest`, `avg`, `sum`), `where`, `unit`, `color` |
-| `alarm_table`  | `entityId`                             | `severityField`, `statusField` |
-| `entity_table` | `entityId`                             | `columns`, `sortBy` |
-| `action_form`  | `entityId` and `config.actionId`       | `actionId`, `fields` |
-
-The `entityId` of an `action_form` must match its action's entity.
+| Type | Needs | `config` keys |
+| ---- | ----- | ------------- |
+| `timeseries` | `metricKey` | `unit`, `threshold`, `color` |
+| `kpi` | `metricKey` or `entityId` | `aggregate` (`count`, `latest`, `avg`, `sum`), `where`, `unit`, `color` |
+| `alarm_table` | `entityId` | `severityField`, `statusField` |
+| `entity_table` | `entityId` | `columns`, `sortBy` |
+| `action_form` | `entityId` and `config.actionId` | `actionId`, `fields` |
 
 ## The Atomic Graph Diff
 
@@ -65,11 +46,10 @@ The `entityId` of an `action_form` must match its action's entity.
 }
 ```
 
-- `ops` are checked and applied in order on a copy of the graph.
-- An op that fails is not applied, and later ops see the state without it.
-- If any op has an error, the whole diff fails and the graph stays as it was.
-- `add_relation` must come after its entities and reference field.
-- `add_guard` must come after its action.
+- Ops are checked and applied in order on a copy of the graph.
+- If any op fails, the whole diff fails and the graph stays as it was.
+- `add_relation` must come after its entities and reference field. `add_guard` must come after its
+  action.
 
 ## All 11 operations
 
@@ -83,14 +63,7 @@ The `entityId` of an `action_form` must match its action's entity.
     "label": "Work Order",
     "fields": [
       { "id": "title", "label": "Title", "type": "string", "required": true },
-      {
-        "id": "status",
-        "label": "Status",
-        "type": "enum",
-        "required": true,
-        "defaultValue": "open",
-        "enumValues": ["open", "in_progress", "closed"]
-      }
+      { "id": "status", "label": "Status", "type": "enum", "required": true, "defaultValue": "open", "enumValues": ["open", "in_progress", "closed"] }
     ]
   }
 }
@@ -107,7 +80,7 @@ The `entityId` of an `action_form` must match its action's entity.
 ```
 
 A required field without a default fails `no_data_loss` when the entity already has records. A
-field with a default backfills that default into existing records on apply.
+default backfills existing records on apply.
 
 ### 3. `add_relation`
 
@@ -139,20 +112,13 @@ field with a default backfills that default into existing records on apply.
     "mutationType": "transition",
     "targetField": "status",
     "targetValue": "closed",
-    "guards": [
-      {
-        "type": "forbid_when",
-        "field": "status",
-        "equals": "closed",
-        "errorMessage": "This work order is already closed"
-      }
-    ]
+    "guards": []
   }
 }
 ```
 
-A `transition` needs both `targetField` and `targetValue`. A `create` makes a new record. An
-`update` changes an existing one.
+`create` makes a new record, `update` changes one, `transition` needs `targetField` and
+`targetValue`.
 
 ### 5. `add_guard`
 
@@ -160,11 +126,7 @@ A `transition` needs both `targetField` and `targetValue`. A `create` makes a ne
 {
   "op": "add_guard",
   "actionId": "close_work_order",
-  "guard": {
-    "type": "require_non_empty",
-    "field": "root_cause",
-    "errorMessage": "Root cause is required to close a work order"
-  }
+  "guard": { "type": "require_non_empty", "field": "root_cause", "errorMessage": "Root cause is required to close a work order" }
 }
 ```
 
@@ -189,11 +151,7 @@ Guard types: `require_non_empty`, `forbid_when`, `numeric_compare`. See [Guards]
 ### 7. `update_dashboard_block`
 
 ```json
-{
-  "op": "update_dashboard_block",
-  "blockId": "temperature_trend",
-  "changes": { "position": { "x": 0, "y": 0, "w": 7, "h": 4 } }
-}
+{ "op": "update_dashboard_block", "blockId": "temperature_trend", "changes": { "position": { "x": 0, "y": 0, "w": 7, "h": 4 } } }
 ```
 
 `changes` names at least one of `title`, `entityId`, `metricKey`, `position`, `config`.
@@ -209,30 +167,17 @@ The block leaves the canvas; its data stays. Verify passes with a `block_removed
 ### 9. `update_theme`
 
 ```json
-{
-  "op": "update_theme",
-  "changes": { "accent": "#a64b07", "background": "#ebebe8", "density": "compact", "radius": "sm" }
-}
+{ "op": "update_theme", "changes": { "accent": "#a64b07", "background": "#ebebe8", "density": "compact", "radius": "sm" } }
 ```
 
-A partial patch. At least one property. Contrast is checked on the merged theme.
+A partial patch. Contrast is checked on the merged theme.
 
 ### 10. `update_navigation`
 
 ```json
 {
   "op": "update_navigation",
-  "addItems": [
-    {
-      "id": "work_orders",
-      "label": "Work Orders",
-      "icon": "wrench",
-      "targetType": "entity",
-      "entityId": "work_order",
-      "badgeEntityId": "work_order",
-      "badgeStatus": "open"
-    }
-  ],
+  "addItems": [{ "id": "work_orders", "label": "Work Orders", "icon": "wrench", "targetType": "entity", "entityId": "work_order" }],
   "updateItems": [{ "id": "overview", "changes": { "label": "Plant overview" } }],
   "removeItemIds": ["trends"]
 }
@@ -243,11 +188,7 @@ Also accepts `brandTitle`, `sidebarVisible` and `sidebarPosition` (`left`, `righ
 ### 11. `update_surface`
 
 ```json
-{
-  "op": "update_surface",
-  "targetRuneId": "block_active_alarms",
-  "changes": { "emphasis": "highlight", "accent": "#a64b07" }
-}
+{ "op": "update_surface", "targetRuneId": "block_active_alarms", "changes": { "emphasis": "highlight", "accent": "#a64b07" } }
 ```
 
 `targetRuneId` must be a registered rune id. See
@@ -255,6 +196,5 @@ Also accepts `brandTitle`, `sidebarVisible` and `sidebarPosition` (`left`, `righ
 
 ## What a diff cannot do
 
-There is no op to remove an entity, field, relation or action, and no op to change a field's type.
-The `reversible` check also rejects a diff that would drop or retype one. There is no op for
-custom code or new UI components.
+No op removes an entity, field, relation or action, or retypes a field. No op adds custom code or
+new UI components.

@@ -4,258 +4,111 @@ description: One diff that restyles the shell and reflows the canvas, then the r
 order: 9
 ---
 
-Here is one diff that changes how the app looks and where its panels sit.
+One diff can restyle the whole shell and move panels on the canvas. Every visible part of the UI
+is a registered surface, so the graph can address it without any generated code.
+
+## One diff that does all three
 
 ```json
 {
   "summary": "Control-room look and a wider temperature trend",
   "ops": [
-    {
-      "op": "update_theme",
-      "changes": {
-        "accent": "#a64b07",
-        "background": "#ebebe8",
-        "border": "#d9d8d3",
-        "density": "compact",
-        "radius": "sm"
-      }
-    },
-    {
-      "op": "update_surface",
-      "targetRuneId": "block_active_alarms",
-      "changes": { "emphasis": "highlight", "accent": "#a64b07" }
-    },
-    {
-      "op": "update_surface",
-      "targetRuneId": "shell_header",
-      "changes": { "label": "Control room" }
-    },
-    {
-      "op": "update_navigation",
-      "addItems": [
-        { "id": "trends", "label": "Trends", "icon": "activity", "targetType": "dashboard" }
-      ]
-    },
-    {
-      "op": "update_dashboard_block",
-      "blockId": "temperature_trend",
-      "changes": { "position": { "x": 0, "y": 0, "w": 7, "h": 4 } }
-    },
-    {
-      "op": "update_dashboard_block",
-      "blockId": "vibration_trend",
-      "changes": { "position": { "x": 7, "y": 0, "w": 5, "h": 4 } }
-    }
+    { "op": "update_theme", "changes": { "accent": "#a64b07", "background": "#ebebe8", "density": "compact", "radius": "sm" } },
+    { "op": "update_surface", "targetRuneId": "block_active_alarms", "changes": { "emphasis": "highlight", "accent": "#a64b07" } },
+    { "op": "update_navigation", "addItems": [{ "id": "trends", "label": "Trends", "icon": "activity", "targetType": "dashboard" }] },
+    { "op": "update_dashboard_block", "blockId": "temperature_trend", "changes": { "position": { "x": 0, "y": 0, "w": 7, "h": 4 } } },
+    { "op": "update_dashboard_block", "blockId": "vibration_trend", "changes": { "position": { "x": 7, "y": 0, "w": 5, "h": 4 } } }
   ]
 }
 ```
 
-`verify()` passes: contrast is fine, `block_active_alarms`, `shell_header` and `trends` are
-registered ids, and the two trend blocks fit side by side on the 12-column grid.
-
-After apply, the user sees:
-
-- A warmer, tighter look: compact density, small corners, amber accent.
-- A glowing amber border around the Active alarms panel.
-- The header tooltip reads "Control room".
-- A new Trends item in the sidebar.
-- A wider Temperature chart and a narrower Vibration chart, both still 4 rows tall.
+After apply: a compact theme with an amber accent, a highlighted Active alarms panel, a Trends
+sidebar item, and the two trend charts side by side.
 
 ## Surfaces and rune ids
 
-Every addressable part of the UI is wrapped in `<RuneSurface runeId kind>`:
+Every addressable part of the UI is wrapped in `<RuneSurface runeId kind>`. The wrapper writes
+`data-rune-id` and `data-rune-kind` and applies `graph.surfaces[runeId]`.
 
-```tsx
-<RuneSurface runeId="block_temperature_trend" kind="block" className="panel">
-  <TimeseriesBlock block={block} />
-</RuneSurface>
-```
+| Id | Source |
+| -- | ------ |
+| `shell_header`, `shell_sidebar` | Always registered |
+| `nav_<id>` | One per `navigation.items` entry |
+| `block_<id>` | One per `dashboardBlocks` entry |
+| `action_<id>` | One per `actions` entry (stored, not wrapped in the UI yet) |
 
-The wrapper writes `data-rune-id` and `data-rune-kind` into the DOM and applies
-`graph.surfaces[runeId]`.
+| Key | Effect |
+| --- | ------ |
+| `label` | Tooltip text |
+| `accent` | Border colour |
+| `background` | Background colour |
+| `hidden` | `true` renders nothing |
+| `emphasis` | `highlight` adds a glow; `muted` sets opacity 0.5 |
 
-Valid rune ids come from the graph:
-
-| Id              | Source                                 |
-| --------------- | -------------------------------------- |
-| `shell_header`  | Always registered                      |
-| `shell_sidebar` | Always registered                      |
-| `nav_<id>`      | One per `navigation.items` entry       |
-| `block_<id>`    | One per `dashboardBlocks` entry        |
-| `action_<id>`   | One per `actions` entry                |
-
-The UI wraps the header, sidebar, nav items and dashboard blocks. `action_<id>` ids pass verify
-and store overrides, but no current component wraps action buttons with that id.
-
-Surface style keys:
-
-| Key          | Effect in the UI                                        |
-| ------------ | ------------------------------------------------------- |
-| `label`      | Replaces the wrapper's tooltip                          |
-| `accent`     | Sets `border-color`                                     |
-| `background` | Sets `background`                                       |
-| `hidden`     | `true` renders nothing                                  |
-| `emphasis`   | `highlight` adds a 3px glow; `muted` sets opacity 0.5   |
-
-`update_surface` with any other id fails `surfaces` / `surface_not_registered`. Overrides merge;
-keys you do not mention stay.
+Any other id fails `surfaces` / `surface_not_registered`. Overrides merge.
 
 ## Inspect mode and the live DOM tree
 
-The header has an inspect toggle. With it on:
+With **Inspect** on, hovering a surface shows its rune id and clicking pins it as
+`targetRuneId`. Clicking again unpins. `Esc` exits inspect mode.
 
-- Hovering a surface shows its rune id and "click to pin".
-- Clicking a surface pins it. Clicking again unpins.
-- Clicking header controls (marked `data-rune-ignore-inspect`) is ignored.
-- `Escape` exits inspect mode.
-
-The pinned id is sent with the compile request as `targetRuneId` and appears in the model's
-`active_context.selected_rune_id`. Clicking **Evolve** on a record pins the record instead.
-
-Before each compile the browser scans `[data-rune-id]` nodes:
-
-```json
-{
-  "runeId": "block_active_alarms",
-  "kind": "block",
-  "parentRuneId": null,
-  "label": "Active alarms",
-  "rect": { "x": 820, "y": 408, "w": 580, "h": 420 },
-  "visible": true
-}
-```
-
-- Up to 80 nodes.
-- `label` comes from `textContent`, then `aria-label`, then `title`, cut to 48 characters.
-- `rect` is rounded integer pixels.
-- `visible` is false for zero size or `display: none` / `visibility: hidden`.
-
-The server formats the list as `live_dom_tree` in the model prompt. See
+Before each compile the browser scans `[data-rune-id]` nodes (up to 80) and sends each one's id,
+kind, label and screen rect. The server formats this as `live_dom_tree` in the prompt. See
 [Data discovery](../guides/data-discovery.mdx).
 
-## Theme tokens
+## Theme
 
-`graph.theme` has 10 colours and 2 scale values. They become CSS variables on the app root, so one
-`update_theme` repaints everything.
+`graph.theme` has 10 colours and 2 scale values. They become CSS variables on the app root, so
+one `update_theme` repaints everything.
 
-| Token        | Seeded    | CSS variable        |
-| ------------ | --------- | ------------------- |
-| `background` | `#f2f2f3` | `--r-bg`            |
-| `surface`    | `#ffffff` | `--r-surface`       |
-| `surfaceAlt` | `#f7f7f8` | `--r-surface-alt`   |
-| `border`     | `#e3e3e7` | `--r-border`        |
-| `text`       | `#0b0b0d` | `--r-text`          |
-| `textMuted`  | `#5d5d66` | `--r-text-muted`    |
-| `accent`     | `#2552d0` | `--r-accent`        |
-| `danger`     | `#c0262d` | `--r-danger`        |
-| `warning`    | `#9a5800` | `--r-warning`       |
-| `success`    | `#18794a` | `--r-success`       |
-| `radius`     | `md`      | `--r-radius`, `--r-radius-control` |
-| `density`    | `comfortable` | `--r-gap`, `--r-pad`, `--r-control-h`, `--r-cell-y` |
+| Token | Seeded | CSS variable |
+| ----- | ------ | ------------ |
+| `background` | `#f2f2f3` | `--r-bg` |
+| `surface` | `#ffffff` | `--r-surface` |
+| `surfaceAlt` | `#f7f7f8` | `--r-surface-alt` |
+| `border` | `#e3e3e7` | `--r-border` |
+| `text` | `#0b0b0d` | `--r-text` |
+| `textMuted` | `#5d5d66` | `--r-text-muted` |
+| `accent` | `#2552d0` | `--r-accent` |
+| `danger` | `#c0262d` | `--r-danger` |
+| `warning` | `#9a5800` | `--r-warning` |
+| `success` | `#18794a` | `--r-success` |
+| `radius` | `md` | `--r-radius`, `--r-radius-control` |
+| `density` | `comfortable` | `--r-gap`, `--r-pad`, `--r-control-h`, `--r-cell-y` |
 
-Radius: `none` 0px, `sm` 6px, `md` 12px, `lg` 16px on panels. Controls use 0, 4, 7 and 9px.
-
-Density: `compact` uses 72px canvas rows, 8px gaps, 12px padding; `comfortable` uses 84px rows,
-12px gaps, 16px padding.
-
-When `background` luminance is below 0.4, the app also sets `color-scheme: dark`.
+Radius: `none` 0px, `sm` 6px, `md` 12px, `lg` 16px. Density: `compact` uses 72px rows and 8px
+gaps; `comfortable` uses 84px rows and 12px gaps.
 
 ### Contrast check
 
 Verify checks four pairs on the merged theme:
 
-| Foreground  | Background   | Minimum |
-| ----------- | ------------ | ------- |
-| `text`      | `background` | 4.5:1   |
-| `text`      | `surface`    | 4.5:1   |
-| `textMuted` | `background` | 3:1     |
-| `textMuted` | `surface`    | 3:1     |
+| Foreground | Background | Minimum |
+| ---------- | ---------- | ------- |
+| `text` | `background` | 4.5:1 |
+| `text` | `surface` | 4.5:1 |
+| `textMuted` | `background` | 3:1 |
+| `textMuted` | `surface` | 3:1 |
 
-Too low fails with `contrast_too_low`:
-
-```json
-{
-  "check": "theme",
-  "code": "contrast_too_low",
-  "message": "Theme text on background has contrast 1.49:1, below 4.5:1",
-  "path": "ops[0].changes",
-  "opIndex": 0
-}
-```
-
-Fix it by changing `text` or `textMuted` in the same patch. `accent`, `danger`, `warning` and
-`success` are not contrast-checked.
-
-A dark patch that passes:
-
-```json
-{
-  "op": "update_theme",
-  "changes": {
-    "background": "#0b0b0d",
-    "surface": "#15151a",
-    "surfaceAlt": "#1c1c22",
-    "border": "#2a2a32",
-    "text": "#f5f5f5",
-    "textMuted": "#a1a1aa",
-    "accent": "#7c9cff",
-    "danger": "#ff7b82",
-    "warning": "#f0b45a",
-    "success": "#5fd39a"
-  }
-}
-```
+Too low fails with `contrast_too_low`, for example: `Theme text on background has contrast
+1.49:1, below 4.5:1`. `accent`, `danger`, `warning` and `success` are not contrast-checked.
 
 ## The 12-column layout
 
-Block positions are `{ x, y, w, h }`, all integers, `x >= 0`, `y >= 0`, `w >= 1`, `h >= 1`.
+Block positions are `{ x, y, w, h }` integers. `x + w <= 12` or `block_out_of_grid`. No two blocks
+overlap or `block_overlap`.
 
-- `x + w <= 12`, or `block_out_of_grid`.
-- No two blocks overlap, or `block_overlap`.
+Layout is checked on the final state, so blocks can swap in one diff. One update that moves a
+block onto an occupied cell fails.
 
-Layout is checked on the final state, so blocks can swap in one diff:
-
-```json
-{
-  "summary": "Swap the two trend blocks",
-  "ops": [
-    {
-      "op": "update_dashboard_block",
-      "blockId": "temperature_trend",
-      "changes": { "position": { "x": 6, "y": 0, "w": 6, "h": 4 } }
-    },
-    {
-      "op": "update_dashboard_block",
-      "blockId": "vibration_trend",
-      "changes": { "position": { "x": 0, "y": 0, "w": 6, "h": 4 } }
-    }
-  ]
-}
-```
-
-One update that moves a block onto another cell fails with `block_overlap`.
-
-### Finding free space
-
-The snapshot shows a canvas map, `#` occupied and `.` free. For the seeded dashboard:
+The snapshot shows a canvas map, `#` occupied and `.` free:
 
 ```
 canvas 12 cols, next_free_y=9
   y0-8 ############
 ```
 
-New blocks placed at `y: 9` fit without overlap.
-
-### How the canvas renders
-
-- `left = x / 12 * 100%`, `width = w / 12 * 100%`.
-- `top = y * canvasRowHeight`, `height = h * canvasRowHeight`.
-- Canvas height is the highest `y + h` times the row height.
-- 6px gutter padding, 500ms position animation.
-
 ## Block types
-
-Five block types exist. Each reads records, telemetry or actions from the current graph.
 
 | Type | What it renders |
 | ---- | --------------- |
@@ -265,59 +118,14 @@ Five block types exist. Each reads records, telemetry or actions from the curren
 | `entity_table` | Records of one entity in a table, with row action buttons |
 | `action_form` | A form that runs one action |
 
-### `kpi`
-
-`config.aggregate` defaults to `count`.
-
-- `count`: counts records of `entityId` where every key in `config.where` equals the record value
-  (strict equality). No `where` counts all records of the entity. The caption names the entity and
-  the filters.
-- `latest`, `avg`, `sum`: read telemetry points of `metricKey` across all assets, sorted by `ts`
-  ascending. `latest` is the last point; `avg` and `sum` use all stored points (the captions read
-  "Average over the last hour" and "Total over the last hour"). With no points the value shows
-  "No data".
-- `config.unit` is appended to the number.
-
-### `timeseries`
-
-- Draws one line per `assetId` that has points for `metricKey`, sorted by latest value. The
-  legend labels each asset with its record label when one exists, otherwise the asset id.
-- `config.threshold` adds a dashed danger line, red markers at points above the threshold, and
-  the caption `Last 60 minutes, limit <threshold> <unit>`. The headline series is the highest
-  latest value, preferring a series above the threshold.
-- Hover shows a crosshair and a tooltip with the time and each series value.
-
-### `alarm_table`
-
-- Lists records of `entityId` (or `entityId` from the block) sorted by severity: `critical`,
-  `warning`, `info`, then `raised_at` newest first. The header counts records with
-  `status: "open"`.
-- Columns: severity dot, title with asset name and raised time, `value / threshold`, status tag,
-  actions.
-- Row actions: up to 2 `transition` actions on the entity, in graph order. Clicking one calls the
-  action with an empty payload. Each row also has **Evolve**, which pins the record as context
-  for the bar.
-
-### `entity_table`
-
-- Shows records of `entityId`. Columns come from `config.columns`, or all entity fields when it is
-  omitted, capped at the first 6.
-- Cells show reference labels, `-` for empty values, `Yes`/`No` for booleans, tags for enums, and
-  a formatted date for datetimes.
-- Row buttons are every non-`create` action on the entity, in graph order. Clicking one opens a
-  modal:
-  - `update` actions show all entity fields.
-  - `transition` actions show only fields named by their `require_non_empty` or `numeric_compare`
-    guards, minus `targetField`. With none, the modal says "No input needed for this action."
-- Without `config.columns` the same table fills the screen when a sidebar item targets an entity.
-
-### `action_form`
-
-- Runs the action in `config.actionId`.
-- Fields come from `config.fields`, or all entity fields when it is omitted, minus the action's
-  `targetField`.
-- A `create` action submits without a record. An `update` or `transition` action first needs a
-  record chosen from a select of that entity's records; the submit button stays disabled until
-  one is picked.
-- The form keeps its draft while the graph changes. See
+- **`kpi`**: `config.aggregate` defaults to `count` over records (with optional `config.where`).
+  `latest`, `avg` and `sum` read telemetry across all assets.
+- **`timeseries`**: one line per asset, optional `config.threshold` danger line and breach
+  markers, hover tooltip.
+- **`alarm_table`**: sorted by severity then newest first. Up to 2 transition actions per row,
+  plus **Evolve** to pin the record.
+- **`entity_table`**: columns from `config.columns` or the first 6 fields. Row buttons open a
+  modal for non-create actions. Without `config.columns` it fills the screen for an entity view.
+- **`action_form`**: runs `config.actionId`. `create` submits directly; `update` and `transition`
+  need a record chosen first. Drafts survive graph changes; see
   [Keep half-typed forms](../guides/keep-form-state.mdx).

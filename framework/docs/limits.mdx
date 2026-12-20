@@ -4,143 +4,88 @@ description: What this build does not do, what is measured, and the hard limits 
 order: 22
 ---
 
-Here is the short version: Runes changes a fixed catalog of UI and data, not arbitrary code. Some
-limits are hard-coded, and the benchmark below shows where the model still misses.
+Runes changes a fixed catalog of UI and data, not arbitrary code. This page lists the measured
+results, what still fails, and the hard caps.
 
-## Measured results and known misses
+## Measured results
 
-Runes-1 30B is trained and released. It is a fine-tune of `meta-models/Muse-Glimmer-30B` (LoRA
-r=16 SFT, then out-of-distribution offline GRPO), merged into full BF16 weights on Hugging Face:
-https://huggingface.co/bartdarebel/runes-1-30b.
+Runes-1 30B is a fine-tune of `meta-models/Muse-Glimmer-30B` (LoRA r=16 SFT, then offline GRPO),
+merged to BF16 on Hugging Face:
+[bartdarebel/runes-1-30b](https://huggingface.co/bartdarebel/runes-1-30b). All runs use the same
+28 held-out `runes-bench` scenarios across 4 unseen domains:
 
-All four benchmark runs used the same 28 held-out `runes-bench` scenarios across 4 domains that
-are not in the training data:
-
-| Run | JSON valid | Verify pass | Intent pass | Avg completion tokens | p50 | p95 | Output tok/s |
+| Run | JSON valid | Verify pass | Intent pass | Avg tokens | p50 | p95 | Output tok/s |
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | Base Muse-Glimmer-30B (BF16, HF Jobs) | 100% | 96.43% | 82.14% | 676.4 | 36.9 s | 65.5 s | 18.3 |
 | Runes-1 SFT LoRA r=16 (BF16, HF Jobs) | 100% | 96.43% | 89.29% | 170.7 | 7.8 s | 24.7 s | 15.9 |
 | Runes-1 SFT + offline GRPO (BF16, HF Jobs) | 100% | 96.43% | 89.29% | 171.0 | 7.4 s | 24.3 s | 17.2 |
 | Runes-1 merged BF16, served FP8 (Modal H200, vLLM 0.35.0) | 100% | 96.43% | 89.29% | 169.2 | 1.85 s | 5.01 s | 70.7 |
 
-The numbers are copied from the four saved run files in `model/bench/results/`; details are in
-`model/MODEL_CARD.md` and the root `README.md`.
+Numbers come from `model/bench/results/`. Details in `model/MODEL_CARD.md` and the root `README.md`.
 
-What still fails on those 28 scenarios:
+What still misses on those 28 scenarios:
 
-- One real T6 failure, `saas_t6_discover_rps_and_degraded_kpi`. The model emitted a KPI with
-  `metricKey: "service"`, which is not a known metric in that graph, and `verify()` rejected it
-  with `referential_integrity/block_metric_unknown`.
-- Two T1 scenarios, `flt_t1_payload_kpi` and `saas_t1_rps_chart`, pass `verify()` but miss the
-  strict block-id intent checks (`alerts_table` instead of `flight_alerts`, `throughput_chart`
-  instead of `rps_chart`).
-- Raw vLLM output starts with a `to=user` channel prefix. The HF Jobs evals stripped it before
-  scoring (`pure_json` 28/28). The Modal run scored raw output (`pure_json` 0/28), which lowered
-  the cleanliness bonus from 0.05 to 0.02 and the mean reward from 0.9661 to 0.9371. The router
-  extracts the first balanced `{...}` object, so all 28 outputs still parse.
+- One real T6 failure, `saas_t6_discover_rps_and_degraded_kpi`: the model emitted a KPI with
+  `metricKey: "service"`, an unknown metric, and `verify()` rejected it with
+  `referential_integrity/block_metric_unknown`.
+- Two T1 scenarios (`flt_t1_payload_kpi`, `saas_t1_rps_chart`) pass `verify()` but miss strict
+  block-id checks (`alerts_table` vs `flight_alerts`, `throughput_chart` vs `rps_chart`).
+- Raw vLLM output starts with a `to=user` prefix. The HF Jobs evals stripped it (`pure_json`
+  28/28); the Modal run scored raw output (`pure_json` 0/28), lowering mean reward from 0.9661
+  to 0.9371. The router's balanced-brace extraction parses all 28 either way.
 - Training data is synthetic: 3,456 SFT rows across 16 domains and 200 OOD RLVR prompts across 8
   domains. Prompts are English-focused.
 
 ## The graph contract is the boundary
 
-- Runes cannot add arbitrary React components, custom code or new block types at runtime.
-- The model composes only the predefined catalog: five block types, three guard types and 11 op
-  types.
-- There is no op to remove an entity, field, relation or action, or to retype a field. The
-  `reversible` check also rejects any diff that would.
-- Surface overrides only accept registered rune ids. `action_<id>` ids pass verify and store, but
-  the current UI does not wrap action buttons in that surface.
-- Theme contrast checks cover only `text` and `textMuted` against `background` and `surface`.
-  `accent`, `danger`, `warning` and `success` are not checked.
+- No arbitrary React components, custom code or new block types at runtime.
+- Only 5 block types, 3 guard types and 11 op types exist.
+- No op removes an entity, field, relation or action, or retypes a field. `reversible` rejects
+  any diff that would.
+- `action_<id>` surface ids pass verify and store, but the UI does not wrap action buttons yet.
+- Contrast checks cover only `text` and `textMuted` on `background` and `surface`.
 
 ## Hard limits
 
-| Limit | Value | Where |
-| ----- | ----- | ----- |
-| Ops per diff | 50 | `schema.ts` |
-| Diff summary length | 280 chars | `schema.ts` |
-| Dashboard columns | 12 | `schema.ts` |
-| Prompt length | 2000 chars | `compile/route.ts` |
-| DOM snapshot nodes | 80 | `compile/route.ts`, `dom-inspector.ts` |
-| DOM node label | 48 chars | `dom-inspector.ts` |
-| Request body size | 256 KB | `http/responses.ts` |
-| Records per ingest call | 200 | `server/ingest-service.ts` |
-| Telemetry points per ingest call | 2000 | `server/ingest-service.ts` |
-| Model request timeout | 25 seconds | `model-router.ts` |
-| Model output tokens | 2048 max | `model-router.ts` |
-| Live compiles per session | 20 per 10 minutes | `rate-limit.ts` |
-| Concurrent live compiles per session | 2 | `rate-limit.ts` |
-| Global live compiles | 300 per 10 minutes | `rate-limit.ts` |
-| Session cookie lifetime | 7 days | `http/responses.ts` |
+| Limit | Value |
+| ----- | ----- |
+| Ops per diff | 50 |
+| Diff summary length | 280 chars |
+| Dashboard columns | 12 |
+| Prompt length | 2000 chars |
+| DOM snapshot nodes | 80 |
+| Request body size | 256 KB |
+| Records per ingest call | 200 |
+| Telemetry points per ingest call | 2000 |
+| Model request timeout | 25 seconds |
+| Model output tokens | 2048 max |
+| Live compiles per session | 20 per 10 minutes |
+| Concurrent live compiles per session | 2 |
+| Global live compiles | 300 per 10 minutes |
+| Session cookie lifetime | 7 days |
 
-## Rate limiting and sessions
+## Other limits
 
-- The live compile rate limit is in memory and per session. Clearing cookies starts a new session
-  and a fresh per-session budget. Restarting the server resets all limits.
-- The limiter lives in one server process. A multi-instance deployment needs a shared store.
-- Sessions are anonymous cookies. There is no login, OIDC/JWT or role model in this build, and no
-  admin view across sessions.
-- In production the `x-runes-session` header is ignored. In development it is accepted for scripts
-  and tests.
+- **Sessions and rate limits**: anonymous cookies, no login or roles, limiter in memory per
+  process. Clearing cookies starts a fresh budget.
+- **Data**: records and telemetry start as seeded demo data. Add your own with
+  `POST /api/ingest` or pass your own `RunesDataSource` to the engine. `RunesDataSource` is
+  synchronous, so a remote adapter needs a local cache.
+- **Storage**: SQLite is local to one process (WAL mode, 5000 ms busy timeout). There is no
+  session cleanup job. Record data has no history; rollback deletes records of entities that no
+  longer exist and does not restore deleted records.
+- **Metrics**: `metrics_live` thresholds come only from `timeseries` blocks.
+- **Upgrades**: `openDatabase()` wipes all tables if it finds the legacy `status` column on
+  `graph_versions`. There is no versioned migration path. To wipe everything, stop the server and
+  delete the SQLite file plus its `-wal` and `-shm` files.
+- **Reset demo** calls `POST /api/session/reset` and clears one session only, then reseeds `v1`.
+- **UI**: form drafts live in browser memory only (lost on reload, not synced across tabs). No
+  drag and drop. Live compile is not streamed.
+- **Preset 4** (`moc-escalation`) needs `work_order`, so it is hidden from the Ideas popover until
+  Work Orders exist.
+- **Voice**: off by default, English only. Needs `RUNES_STT_BASE_URL`. 10 MB cap, 25 second
+  timeout, 1.5 second silence auto-stop.
+- **Model**: `reasoning_effort: "low"` is sent only for model ids containing `muse-glimmer`.
+  Provider error bodies are logged on the server only.
 
-## Data and storage
-
-- Telemetry and records start as seeded demo data generated at session creation. You can add
-  your own through `POST /api/ingest` or by passing your own `RunesDataSource` to the engine. Only
-  two adapters ship: `MemoryDataSource` and `SqliteDataSource`. No custom adapter is wired into
-  the Next.js server yet; the server builds `new SqliteDataSource(database, sessionId)` in
-  `src/lib/server/runtime-service.ts`, `src/lib/server/compile-service.ts` and
-  `src/lib/server/ingest-service.ts`.
-- `RunesDataSource` methods are synchronous. A remote adapter (REST, Postgres, MQTT) needs a
-  local cache filled by a poller or subscription.
-- SQLite is local to one server process. It fits a demo and a single edge box, not a cluster. It
-  runs in WAL mode with a 5000 ms busy timeout.
-- There is no cleanup job for old sessions.
-- Record data has no server-side history. Rolling back a graph deletes records of entities that
-  no longer exist and does not restore deleted records.
-- `metrics_live` thresholds come only from `timeseries` blocks. KPI blocks contribute a unit but
-  no threshold.
-
-## Upgrading and resetting data
-
-- `openDatabase()` in `src/lib/db/connection.ts` runs `migrate()`. It reads the columns of
-  `graph_versions`; if it sees the legacy `status` column it drops all four tables
-  (`telemetry_points`, `records`, `graph_versions`, `sessions`) and recreates them empty. That is
-  a full wipe, not a migration of old rows.
-- `migrate()` writes `PRAGMA user_version = 2` but never reads it. There is no versioned upgrade
-  path beyond the legacy-column check.
-- To wipe all data, stop the server and delete the SQLite file plus its `-wal` and `-shm` files
-  (default `data/runes.sqlite`). The next start creates a fresh empty database.
-- **Reset demo** in the header or **More -> Reset demo data** calls `POST /api/session/reset` and
-  clears one session only: that session's versions, records and telemetry, then reseeds `v1`.
-  Other sessions are untouched.
-- There is no cleanup job for old sessions. Every new cookie leaves a row and its seeded data in
-  the database until you delete the file.
-
-The security model (anonymous cookie sessions, open routes, outbound model calls, key handling) is
-in [Deploying](deploying.mdx#security-model).
-
-## UI and drafts
-
-- Form drafts live in browser memory only. Reloading the page loses them. They are not synced
-  across tabs.
-- The dashboard has no drag and drop. Layout changes come from diffs.
-- Live compile results are not streamed. The client waits for the full JSON reply or the 25
-  second timeout.
-- Preset 4 (`moc-escalation`) needs `work_order`, which exists only after preset 3 (Hero Flow)
-  or the Work Orders diff has been applied. Until then it is hidden from the Ideas popover.
-- Voice input is off by default and English only. It needs `RUNES_STT_BASE_URL` pointing at an
-  OpenAI-compatible `/v1/audio/transcriptions` endpoint running `Systran/faster-whisper-small.en`;
-  without it the bar says the endpoint is not configured. Audio is capped at 10 MB, the request
-  times out after 25 seconds, and recording stops by itself after 1.5 seconds of silence. Audio
-  goes to the STT endpoint you configure, not to a browser speech service.
-
-## Model and hosting
-
-- Runes calls one model, Runes-1 30B (a fine-tune of `meta-models/Muse-Glimmer-30B`, merged BF16
-  on Hugging Face, served FP8 with vLLM on one H200 in the benchmark), through any hosted LLM
-  provider with an OpenAI-compatible API, or self-hosted on vLLM, SGLang or any
-  OpenAI-compatible server.
-- `reasoning_effort: "low"` is sent when the model id contains `muse-glimmer`. Other model names
-  get no extra request options.
-- The provider's raw error body is logged on the server and never returned to the client.
+Security model: see [Deploying](deploying.mdx#security-model).

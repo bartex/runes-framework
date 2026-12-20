@@ -4,7 +4,10 @@ description: One failing diff and what verify() says about it, then the 11 check
 order: 7
 ---
 
-Here is a diff that looks reasonable and still fails.
+`verify()` is the judge. It takes the current graph and one diff and returns pass or fail with
+named checks. No model is involved, and a failed diff changes nothing.
+
+## A failing diff
 
 The user asks to require the alarm's value before closing an alarm:
 
@@ -12,15 +15,7 @@ The user asks to require the alarm's value before closing an alarm:
 {
   "summary": "Require a value before closing an alarm",
   "ops": [
-    {
-      "op": "add_guard",
-      "actionId": "close_alarm",
-      "guard": {
-        "type": "require_non_empty",
-        "field": "value",
-        "errorMessage": "Set a value before closing"
-      }
-    }
+    { "op": "add_guard", "actionId": "close_alarm", "guard": { "type": "require_non_empty", "field": "value", "errorMessage": "Set a value before closing" } }
   ]
 }
 ```
@@ -32,34 +27,17 @@ The user asks to require the alarm's value before closing an alarm:
   "ok": false,
   "checks": [
     { "name": "schema", "status": "passed" },
-    { "name": "unique_ids", "status": "passed" },
-    { "name": "referential_integrity", "status": "passed" },
-    { "name": "field_types", "status": "passed" },
-    { "name": "guard_fields", "status": "failed" },
-    { "name": "theme", "status": "passed" },
-    { "name": "navigation", "status": "passed" },
-    { "name": "surfaces", "status": "passed" },
-    { "name": "layout", "status": "passed" },
-    { "name": "no_data_loss", "status": "passed" },
-    { "name": "reversible", "status": "passed" }
+    { "name": "guard_fields", "status": "failed" }
   ],
   "errors": [
-    {
-      "check": "guard_fields",
-      "code": "guard_field_not_text",
-      "message": "Guard require_non_empty needs \"alarm.value\" to hold text, not number",
-      "path": "ops[0].guard",
-      "opIndex": 0
-    }
+    { "check": "guard_fields", "code": "guard_field_not_text", "message": "Guard require_non_empty needs \"alarm.value\" to hold text, not number", "path": "ops[0].guard", "opIndex": 0 }
   ],
   "warnings": []
 }
 ```
 
-Why: `value` is a `number` field, and `require_non_empty` accepts only text fields (`string`,
-`enum`, `datetime`, `reference`). The user
-sees the message, nothing changes, and the model can try again with a text field or a different
-guard.
+`value` is a `number` field, and `require_non_empty` accepts only text (`string`, `enum`,
+`datetime`, `reference`). The user sees the message and nothing changes.
 
 ## What verify() returns
 
@@ -70,174 +48,51 @@ interface VerifyResult {
   errors: VerifyIssue[];
   warnings: VerifyIssue[];
 }
-
-interface VerifyIssue {
-  check: VerifyCheckName;
-  code: string;
-  message: string;
-  path?: string;
-  opIndex?: number;
-}
 ```
 
 - `ok` is true only when `errors` is empty.
 - `warnings` never block a diff.
 - `opIndex` is the zero-based position in `diff.ops`.
-- `path` points at the field, for example `ops[0].guard`.
 
-## How a run works
-
-1. Parse the diff. On failure, report `schema` errors and mark every other check `skipped`.
-2. Validate the current graph. If it is invalid, report `schema` / `base_graph_invalid` and skip
-   the rest.
-3. Check each op in order. Apply it to a copy only if it has no errors.
-4. If there are no errors, validate the whole final graph, then run `reversible`.
-5. Collect warnings.
-
-`verify(graph, diff, records?, metrics?)` also takes the stored records (for `no_data_loss`) and
-the list of metric keys (for `block_metric_unknown`). The server and the CLI both pass them.
+`verify(graph, diff, records?, metrics?)` also takes stored records (for `no_data_loss`) and
+metric keys (for `block_metric_unknown`). The server and CLI pass both.
 
 ## The 11 checks
 
-| Check                   | What it guarantees                                                                  |
-| ----------------------- | ----------------------------------------------------------------------------------- |
-| `schema`                | The diff parses. On failure later checks are skipped                                |
-| `unique_ids`            | No duplicate entity, field, relation, action, block or nav item ids                 |
-| `referential_integrity` | Relations, actions, blocks and forms point at things that exist. Metrics are known  |
-| `field_types`           | Enum values, defaults and transition targets fit their field types                  |
-| `guard_fields`          | Guards use existing fields of the right type and comparable values                  |
-| `theme`                 | `text` and `textMuted` keep WCAG AA contrast on `background` and `surface`          |
-| `navigation`            | Nav items point at existing entities. Badges are consistent                         |
-| `surfaces`              | Overrides only target registered rune ids                                           |
-| `layout`                | Blocks fit 12 columns and do not overlap, checked on the final state                |
-| `no_data_loss`          | A required field added to an entity with records has a non-empty default            |
-| `reversible`            | No existing field, relation or action is dropped or retyped                         |
+| Check | What it guarantees |
+| ----- | ------------------ |
+| `schema` | The diff parses |
+| `unique_ids` | No duplicate entity, field, relation, action, block or nav ids |
+| `referential_integrity` | Relations, actions, blocks and forms point at things that exist; metrics are known |
+| `field_types` | Enum values, defaults and transition targets fit their field types |
+| `guard_fields` | Guards use existing fields of the right type and comparable values |
+| `theme` | `text` and `textMuted` keep WCAG AA contrast on `background` and `surface` |
+| `navigation` | Nav items point at existing entities; badges are consistent |
+| `surfaces` | Overrides only target registered rune ids |
+| `layout` | Blocks fit 12 columns and do not overlap, checked on the final state |
+| `no_data_loss` | A required field added to an entity with records has a non-empty default |
+| `reversible` | No existing field, relation or action is dropped or retyped |
 
 ## Error codes
 
-### `schema`
+| Check | Codes |
+| ----- | ----- |
+| `schema` | `invalid_diff_schema`, `base_graph_invalid`, `invalid_block_config` |
+| `unique_ids` | `duplicate_entity_id`, `duplicate_field_id`, `duplicate_relation_id`, `duplicate_action_id`, `duplicate_block_id`, `duplicate_nav_item_id` |
+| `referential_integrity` | `field_entity_missing`, `relation_from_entity_missing`, `relation_to_entity_missing`, `relation_field_missing`, `action_entity_missing`, `action_target_field_missing`, `guard_action_missing`, `block_missing`, `block_entity_missing`, `block_metric_unknown`, `block_action_missing`, `block_action_entity_mismatch`, `nav_item_missing` |
+| `field_types` | `enum_values_missing`, `enum_values_unexpected`, `required_default_empty`, `default_value_incompatible`, `relation_field_not_reference`, `transition_target_missing`, `action_target_value_incompatible` |
+| `guard_fields` | `guard_field_missing`, `guard_field_not_numeric`, `guard_field_not_text`, `guard_value_incompatible` |
+| `theme` | `contrast_too_low` |
+| `navigation` | `nav_entity_missing`, `nav_entity_unknown`, `nav_badge_entity_unknown`, `nav_badge_status_orphan` |
+| `surfaces` | `surface_not_registered` |
+| `layout` | `block_out_of_grid`, `block_overlap`, `block_entity_required`, `block_metric_required`, `block_source_required` (warnings: `block_removed`, `entity_not_visible`) |
+| `no_data_loss` | `required_field_without_default` |
+| `reversible` | `data_element_removed` |
 
-| Code                   | When                                                    |
-| ---------------------- | ------------------------------------------------------- |
-| `invalid_diff_schema`  | The diff fails Zod parsing                              |
-| `base_graph_invalid`   | The stored graph is invalid before the diff runs        |
-| `invalid_block_config` | An `update_dashboard_block` merge fails the block schema |
+## Layout and warnings
 
-### `unique_ids`
-
-| Code                    | When                                     |
-| ----------------------- | ---------------------------------------- |
-| `duplicate_entity_id`   | `add_entity` with an id already present  |
-| `duplicate_field_id`    | A field id declared twice on one entity  |
-| `duplicate_relation_id` | `add_relation` with an existing id       |
-| `duplicate_action_id`   | `add_action` with an existing id         |
-| `duplicate_block_id`    | `add_dashboard_block` with an existing id |
-| `duplicate_nav_item_id` | Two nav items share an id                |
-
-### `referential_integrity`
-
-| Code                           | When                                                   |
-| ------------------------------ | ------------------------------------------------------ |
-| `field_entity_missing`         | `add_field` on an unknown entity                       |
-| `relation_from_entity_missing` | Relation source entity unknown                         |
-| `relation_to_entity_missing`   | Relation target entity unknown                         |
-| `relation_field_missing`       | Relation `fromField` not on the source entity          |
-| `action_entity_missing`        | Action targets an unknown entity                       |
-| `action_target_field_missing`  | Action `targetField` not on the entity                 |
-| `guard_action_missing`         | `add_guard` on an unknown action                       |
-| `block_missing`                | Update or remove names an unknown block                |
-| `block_entity_missing`         | Block `entityId` not in the graph                      |
-| `block_metric_unknown`         | `timeseries` or `kpi` metric not in `metrics`          |
-| `block_action_missing`         | `action_form` names an unknown action                  |
-| `block_action_entity_mismatch` | `action_form` entity differs from its action's entity  |
-| `nav_item_missing`             | Update or remove names an unknown nav item             |
-
-### `field_types`
-
-| Code                               | When                                              |
-| ---------------------------------- | ------------------------------------------------- |
-| `enum_values_missing`              | `enum` field without `enumValues`                 |
-| `enum_values_unexpected`           | Non-enum field with `enumValues`                  |
-| `required_default_empty`           | Required field defaults to empty or whitespace    |
-| `default_value_incompatible`       | Default does not fit the field type               |
-| `relation_field_not_reference`     | Relation `fromField` is not a `reference`         |
-| `transition_target_missing`        | Transition without `targetField` or `targetValue` |
-| `action_target_value_incompatible` | `targetValue` does not fit the target field       |
-
-### `guard_fields`
-
-| Code                       | When                                                         |
-| -------------------------- | ------------------------------------------------------------ |
-| `guard_field_missing`      | Guard field not on the entity                                |
-| `guard_field_not_numeric`  | `numeric_compare` on a non-number field                      |
-| `guard_field_not_text`     | `require_non_empty` on a non-text field                      |
-| `guard_value_incompatible` | `forbid_when` compares with a value the field cannot hold    |
-
-### `theme`
-
-| Code               | When                                                           |
-| ------------------ | -------------------------------------------------------------- |
-| `contrast_too_low` | One of the four contrast pairs is below its minimum. Message gives the ratio |
-
-### `navigation`
-
-| Code                       | When                                        |
-| -------------------------- | ------------------------------------------- |
-| `nav_entity_missing`       | Entity nav item has no `entityId`           |
-| `nav_entity_unknown`       | Entity nav item names an unknown entity     |
-| `nav_badge_entity_unknown` | `badgeEntityId` not in the graph            |
-| `nav_badge_status_orphan`  | `badgeStatus` set without `badgeEntityId`   |
-
-### `surfaces`
-
-| Code                     | When                                          |
-| ------------------------ | --------------------------------------------- |
-| `surface_not_registered` | `update_surface` target is not a registered id |
-
-### `layout`
-
-| Code                    | When                                                          |
-| ----------------------- | ------------------------------------------------------------- |
-| `block_out_of_grid`     | `x + w > 12`                                                  |
-| `block_overlap`         | Block overlaps another block on the final state               |
-| `block_entity_required` | `alarm_table`, `entity_table` or `action_form` has no `entityId` |
-| `block_metric_required` | `timeseries` has no `metricKey`                               |
-| `block_source_required` | `kpi` has neither `metricKey` nor `entityId`                  |
-| `block_removed`         | Warning: a block left the canvas; its data stays              |
-| `entity_not_visible`    | Warning: a new entity has no dashboard block                  |
-
-### `no_data_loss`
-
-| Code                             | When                                                            |
-| -------------------------------- | --------------------------------------------------------------- |
-| `required_field_without_default` | Required field added to an entity with records, no default      |
-
-### `reversible`
-
-| Code                   | When                                                     |
-| ---------------------- | -------------------------------------------------------- |
-| `data_element_removed` | A diff drops a field, retypes a field, drops a relation or an action |
-
-## Layout is checked on the final state
-
-`update_dashboard_block` skips the immediate overlap check. The final graph is validated once at
-the end. So two blocks can swap positions in one diff, but moving a block into an occupied cell
-fails with `block_overlap`.
-
-`add_dashboard_block` checks overlap against the blocks present when it runs, because a new block
-does not exist yet for a later swap.
-
-## Warnings do not block
-
-Removing a block returns `ok: true` with:
-
-```json
-{
-  "check": "layout",
-  "code": "block_removed",
-  "message": "Block \"pressure_kpi\" leaves the dashboard; its data stays untouched"
-}
-```
-
-A new entity with no dashboard block returns `ok: true` with `entity_not_visible`, a reminder that
-users will not see it on the canvas.
+- Layout is checked on the final state, so two blocks can swap positions in one diff. Moving a
+  block into an occupied cell fails with `block_overlap`.
+- `add_dashboard_block` checks overlap against blocks present when it runs.
+- Warnings never block: removing a block returns `block_removed`, and a new entity with no
+  dashboard block returns `entity_not_visible`.

@@ -6,9 +6,27 @@ order: 1
 
 ![runes](logo.svg)
 
-Runes is a runtime for data-driven web apps, dashboards and internal tools. The whole app is one
-JSON document: entities, actions, guards, panels, theme and navigation. A change is one diff
-written by Runes-1, checked by `verify()` and applied live as a new version.
+Runes lets you change a running web app by typing a sentence. It keeps the whole app in one
+versioned JSON graph. The Runes-1 30B model turns your sentence into a small diff, `verify()`
+checks it, and the runtime applies it live as a new version. One click rolls back.
+
+## Runes in 30 seconds
+
+1. You type: _"add work orders linked to alarms, require a root cause before closing"_.
+2. Runes-1 30B returns one JSON diff: a new entity, a relation, an action with a guard, a table,
+   a form and a nav item.
+3. `verify()` runs 11 deterministic checks in-process. No model, no guesswork.
+4. The diff applies in one SQLite transaction as `vN+1`. Open forms keep their drafts.
+5. Roll back to any version with one click. Newer versions are discarded.
+
+## Start here
+
+| Path | What you get |
+| ---- | ------------ |
+| **[Quickstart](getting-started.mdx)** | Run the app locally in five minutes and make your first change |
+| **[Connect your data](core-concepts/data-sources.mdx)** | Load records and telemetry with `POST /api/ingest` or your own adapter |
+| **[How verify works](core-concepts/verify.mdx)** | The 11 checks that decide whether a change is safe |
+| **[Host Runes-1 30B](hosting.mdx)** | Serve the model with vLLM FP8, use Fireworks, or run offline |
 
 ## What you can change
 
@@ -16,40 +34,21 @@ written by Runes-1, checked by `verify()` and applied live as a new version.
 - Add guards: required fields, forbidden values, numeric limits. Enforced on the server.
 - Move and resize dashboard panels on the 12-column grid.
 - Change colours, radius, density, sidebar items and surface highlights.
-- Roll back to any earlier version with one click. Rollback restores that version and discards
-  newer ones.
-- Load records and telemetry with `POST /api/ingest`, or plug in your own adapter.
+- Roll back to any earlier version. Rollback restores that version and discards newer ones.
+- Load your own data, or plug in your own adapter.
 
-## Start here
+## Go deeper
 
-1. **Install.** Clone the repo, then `cd runes/framework`, `npm install`, `npm run dev`, open
-   `http://localhost:3000`. Not on npm yet. See [Quickstart](getting-started.mdx).
-2. **First diff.** Type a sentence in the bar and activate it. See [The Runes panel](getting-started/panel.mdx)
-   and the [Guides](guides/index.mdx).
-3. **API.** [Session and graph](api-reference/session-and-graph.mdx),
-   [records, actions, ingest and compile](api-reference/records-actions-compile.mdx),
-   [verify-cli](api-reference/verify-cli.mdx).
-4. **Limits.** [Limits](limits.mdx) lists what this build does not do and the hard caps.
-
-## Data adapters
-
-Two adapters ship: `MemoryDataSource` for tests and standalone use, and `SqliteDataSource` for the
-Next.js server. REST, Postgres and MQTT adapters are yours to write against the five synchronous
-methods of `RunesDataSource`; see [Connect your data](core-concepts/data-sources.mdx).
-
-To inject a custom adapter in the server, replace `new SqliteDataSource(database, sessionId)` in
-`src/lib/server/runtime-service.ts` (verify, apply, record create and actions),
-`src/lib/server/compile-service.ts` (compile snapshot) and `src/lib/server/ingest-service.ts`
-(ingest).
-
-## More
-
-- **[How it works](core-concepts/how-it-works.mdx)**. One flow diagram and links to the details.
-- **[Use Runes in Next.js](getting-started/nextjs.mdx)**. Entry points, copy list, your own preset.
-- **Concepts**: [graph and diff](core-concepts/graph-and-diff.mdx), [verify](core-concepts/verify.mdx),
-  [guards](core-concepts/guards.mdx),
+- **[The Runes panel](getting-started/panel.mdx)**: the bar, version history, voice input and
+  shortcuts.
+- **[Use Runes in Next.js](getting-started/nextjs.mdx)**: entry points and your own preset.
+- **[How it works](core-concepts/how-it-works.mdx)**: one flow diagram.
+- **Concepts**: [graph and diff](core-concepts/graph-and-diff.mdx),
+  [verify](core-concepts/verify.mdx), [guards](core-concepts/guards.mdx),
   [surfaces, theme and layout](core-concepts/surfaces-theme-layout.mdx).
-- **[Hosting](hosting.mdx)**. Hosted LLM provider, self-hosted server or offline demo.
-- **[Deploying](deploying.mdx)**. Production build, `RUNES_DB_PATH`, HTTPS cookies and the security
-  model.
-- **[ARCHITECTURE.md](ARCHITECTURE.md)**. The deeper runtime contract.
+- **API**: [session and graph](api-reference/session-and-graph.mdx),
+  [records, actions, ingest and compile](api-reference/records-actions-compile.mdx),
+  [verify-cli](api-reference/verify-cli.mdx).
+- **[Hosting](hosting.mdx)** and **[Deploying](deploying.mdx)**.
+- **[Limits](limits.mdx)**: what this build does not do, and the measured benchmark.
+- **[ARCHITECTURE.md](ARCHITECTURE.md)**: the full runtime contract.

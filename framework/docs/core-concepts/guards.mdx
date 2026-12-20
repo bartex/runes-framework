@@ -4,30 +4,16 @@ description: Backend rules stored as data on actions. See a blocked request and 
 order: 8
 ---
 
-Here is a guard blocking a real request.
+Guards are server-side rules stored as data on actions. The model can add them, and the server
+enforces them on every write. Here is one blocking a request.
 
-The graph has the Work Orders module with this action:
+The graph has the Work Orders module with a `close_work_order` action carrying this guard:
 
 ```json
-{
-  "id": "close_work_order",
-  "entityId": "work_order",
-  "label": "Close work order",
-  "mutationType": "transition",
-  "targetField": "status",
-  "targetValue": "closed",
-  "guards": [
-    {
-      "type": "require_non_empty",
-      "field": "root_cause",
-      "errorMessage": "Root cause is required to close a work order"
-    }
-  ]
-}
+{ "type": "require_non_empty", "field": "root_cause", "errorMessage": "Root cause is required to close a work order" }
 ```
 
-Open a session, create a work order and keep its id, then send a request to close it with no root
-cause:
+Create a work order, then try to close it with no root cause:
 
 ```bash
 curl -s http://localhost:3000/api/session -c cookies.txt >/dev/null
@@ -48,70 +34,36 @@ The server answers `422`:
     "code": "guard_violation",
     "message": "A backend guard rejected the action",
     "details": [
-      {
-        "actionId": "close_work_order",
-        "guardIndex": 0,
-        "type": "require_non_empty",
-        "field": "root_cause",
-        "message": "Root cause is required to close a work order"
-      }
+      { "actionId": "close_work_order", "guardIndex": 0, "type": "require_non_empty", "field": "root_cause", "message": "Root cause is required to close a work order" }
     ]
   }
 }
 ```
 
-The record is unchanged. The UI shows the message next to the Root cause field. Send
-`{"recordId":"<the id above>","payload":{"root_cause":"Cooling fan fouling"}}` and it succeeds.
+The record is unchanged. Send `{"recordId":"$ID","payload":{"root_cause":"Cooling fan fouling"}}`
+and it succeeds.
 
 ## The three guard types
 
 All guards have `type`, `field` and `errorMessage`.
 
-### `require_non_empty`
+| Type | Fails when | Field type |
+| ---- | ---------- | ---------- |
+| `require_non_empty` | Value is `undefined`, `null`, `""` or whitespace | `string`, `enum`, `datetime`, `reference` |
+| `forbid_when` | Field equals `equals` (string, number, boolean or `null`) | Any |
+| `numeric_compare` | Comparison with `value` using `lt`, `lte`, `gt`, `gte`, `eq`, `neq` fails | `number` |
 
 ```json
-{ "type": "require_non_empty", "field": "note", "errorMessage": "Add a closing note" }
+{ "type": "forbid_when", "field": "status", "equals": "stopped", "errorMessage": "A stopped asset cannot take a new load setpoint" }
 ```
-
-Fails when the value is `undefined`, `null`, `""` or whitespace. `false` and `0` pass at runtime,
-but verify rejects non-text fields for this guard anyway. Allowed field types: `string`, `enum`,
-`datetime`, `reference`.
-
-### `forbid_when`
 
 ```json
-{
-  "type": "forbid_when",
-  "field": "status",
-  "equals": "stopped",
-  "errorMessage": "A stopped asset cannot take a new load setpoint"
-}
+{ "type": "numeric_compare", "field": "load_pct", "operator": "gte", "value": 0, "errorMessage": "Load cannot be negative" }
 ```
 
-Fails when the field equals `equals` (a string, number, boolean or `null`).
-
-With `equals: null`, only an explicit `null` matches. A missing field is `undefined`, and
-`undefined === null` is false, so a record without the field passes. `verify()` skips the value
-compatibility check when `equals` is `null`.
-
+- `forbid_when` with `equals: null` matches only an explicit `null`.
 - If the guard field is the action's own `targetField`, only the state before the write is
-  checked. That lets an action set a value that is forbidden everywhere else.
-- For any other field, both the current state and the next state are checked.
-
-### `numeric_compare`
-
-```json
-{
-  "type": "numeric_compare",
-  "field": "load_pct",
-  "operator": "gte",
-  "value": 0,
-  "errorMessage": "Load cannot be negative"
-}
-```
-
-Operators: `lt`, `lte`, `gt`, `gte`, `eq`, `neq`. The field must be `number`. A non-number in the
-next state counts as a violation.
+  checked. Otherwise both current and next state are checked.
 
 ## Which writes enforce guards
 
@@ -120,42 +72,12 @@ next state counts as a violation.
 | `POST /api/actions/[actionId]` | The action itself, plus the matches below |
 | `POST /api/records/[entityId]` | Every `create` action on the entity |
 | A write touching a field used by an `update` action's guards or `targetField` | That `update` action |
-| A write whose next state reaches a `transition` target, when the record was not already there | That `transition` action |
+| A write whose next state reaches a `transition` target | That `transition` action |
 
 The last rule stops direct writes from skipping guards. A plain update that sets
-`status: "closed"` on a work order reaches `close_work_order`, so the root cause guard still runs.
-A new work order created with `status: "closed"` and no root cause is rejected too.
-
-## Testing guards over HTTP
-
-Open a session, then create a work order and keep its id:
-
-```bash
-curl -s http://localhost:3000/api/session -c cookies.txt >/dev/null
-ID=$(curl -s -X POST http://localhost:3000/api/records/work_order \
-  -H 'content-type: application/json' -b cookies.txt \
-  -d '{"data":{"title":"Check exhaust temperature","alarm_id":"alarm-0001"}}' | jq -r .id)
-```
-
-Close it with no root cause:
-
-```bash
-curl -s -X POST http://localhost:3000/api/actions/close_work_order \
-  -H 'content-type: application/json' -b cookies.txt \
-  -d "{\"recordId\":\"$ID\",\"payload\":{}}"
-```
-
-Close it with a root cause:
-
-```bash
-curl -s -X POST http://localhost:3000/api/actions/close_work_order \
-  -H 'content-type: application/json' -b cookies.txt \
-  -d "{\"recordId\":\"$ID\",\"payload\":{\"root_cause\":\"Cooling fan fouling\"}}"
-```
+`status: "closed"` still runs the root cause guard.
 
 ## Guard errors in a diff
-
-A guard with a bad field or value fails `verify()` before it is stored:
 
 | Mistake | Error code |
 | ------- | ---------- |
@@ -165,30 +87,11 @@ A guard with a bad field or value fails `verify()` before it is stored:
 | `numeric_compare` on a non-number field | `guard_field_not_numeric` |
 | `forbid_when` `equals` cannot fit the field | `guard_value_incompatible` |
 
-Example failure:
-
-```json
-{
-  "check": "guard_fields",
-  "code": "guard_field_not_text",
-  "message": "Guard require_non_empty needs \"alarm.value\" to hold text, not number",
-  "path": "ops[0].guard",
-  "opIndex": 0
-}
-```
-
 ## Order of checks on a write
 
-On `POST /api/actions/[actionId]`:
+On `POST /api/actions/[actionId]`: body schema (`400`), lookup (`404`), payload types (`422
+invalid_payload`), defaults for `create`, guards (`422 guard_violation`), then required fields,
+references and one-to-one uniqueness (`422`).
 
-1. Body schema (`400 invalid_request`).
-2. Action and entity lookup (`404`).
-3. Payload field names and types (`422 invalid_payload`).
-4. Defaults, for `create` actions only.
-5. Guards (`422 guard_violation`).
-6. Required fields, references, one-to-one uniqueness (`422`).
-
-On `POST /api/records/[entityId]`, record-state checks run before guards.
-
-On a `create` action, defaults are applied before guards, so a default can satisfy a guard. On an
-update, guards see the current data merged with the payload; the payload is not defaulted.
+On `create`, defaults apply before guards. On `update`, guards see current data merged with the
+payload.
