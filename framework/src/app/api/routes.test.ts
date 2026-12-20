@@ -1,10 +1,11 @@
 import { NextRequest } from "next/server";
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { CRITICAL_TURBINE_ALARM_ID } from "@/lib/presets/industrial-plant";
 import { workOrdersDiff } from "@/lib/presets/industrial-plant-diffs";
 import { SESSION_COOKIE, SESSION_HEADER } from "@/lib/http/session";
 import { POST as runActionRoute } from "./actions/[actionId]/route";
 import { POST as compileRoute } from "./compile/route";
+import { POST as connectionTestRoute } from "./connection/test/route";
 import { POST as ingestRoute } from "./ingest/route";
 import { POST as applyRoute } from "./graph/apply/route";
 import { POST as resetRoute } from "./session/reset/route";
@@ -244,5 +245,31 @@ describe("ingest over HTTP", () => {
     );
 
     expect(response.status).toBe(413);
+  });
+});
+
+describe("connection test over HTTP", () => {
+  afterEach(() => {
+    vi.unstubAllEnvs();
+  });
+
+  it("answers 200 with an offline payload when no live provider is configured", async () => {
+    vi.stubEnv("FIREWORKS_API_KEY", "");
+    vi.stubEnv("RUNES_MODEL_API_KEY", "");
+    vi.stubEnv("RUNES_MODEL_BASE_URL", "");
+
+    const request = new NextRequest(`${BASE_URL}/api/connection/test`, {
+      method: "POST",
+      headers: sessionHeaders(TEST_SESSION),
+    });
+    const response = await connectionTestRoute(request);
+    const body = await response.json();
+
+    expect(response.status).toBe(200);
+    expect(body.ok).toBe(false);
+    expect(body.status).toBe("offline");
+    expect(body.hostingMode).toBe("offline-preset");
+    expect(body.modelFound).toBe(false);
+    expect(body.latencyMs).toBe(0);
   });
 });

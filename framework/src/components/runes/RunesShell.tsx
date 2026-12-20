@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { cardClass } from "@/components/ui/card";
+import type { ConnectionTestResult } from "@/lib/server/connection-service";
 import type { SessionResponse } from "@/lib/server/runtime-service";
 import type { CompileResult } from "@/lib/compile/types";
 import type { RecordData, Scalar } from "@/lib/runes/schema";
@@ -96,6 +97,8 @@ export function RunesShell() {
   const [banner, setBanner] = useState<string | null>(null);
   const [draftNotice, setDraftNotice] = useState<string | null>(null);
   const [activation, setActivation] = useState<ActivationInfo | null>(null);
+  const [connectionTest, setConnectionTest] = useState<ConnectionTestResult | null>(null);
+  const [connectionTesting, setConnectionTesting] = useState(false);
   const noticeTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const appRef = useRef<HTMLDivElement>(null);
 
@@ -421,6 +424,42 @@ export function RunesShell() {
     setSession(call.data as SessionResponse);
   };
 
+  const handleTestConnection = async () => {
+    setConnectionTesting(true);
+
+    try {
+      const call = await callApi("/api/connection/test");
+
+      if (call.ok) {
+        setConnectionTest(call.data as ConnectionTestResult);
+      } else {
+        setConnectionTest({
+          ok: false,
+          status: "error",
+          hostingMode: session.runtime.hostingMode,
+          modelId: session.runtime.models.slm,
+          modelFound: false,
+          latencyMs: 0,
+          message: errorOf(call.data).message,
+        });
+      }
+
+      await reload();
+    } catch {
+      setConnectionTest({
+        ok: false,
+        status: "error",
+        hostingMode: session.runtime.hostingMode,
+        modelId: session.runtime.models.slm,
+        modelFound: false,
+        latencyMs: 0,
+        message: NETWORK_ERROR,
+      });
+    } finally {
+      setConnectionTesting(false);
+    }
+  };
+
   const sidebarOnRight = graph.navigation.sidebarPosition === "right";
   const entityView =
     activeView.type === "entity" && activeView.entityId !== undefined
@@ -517,7 +556,9 @@ export function RunesShell() {
           onReset={() => void handleReset()}
           activation={activation}
           lastLatencyMs={compileResult?.metrics?.latencyMs ?? null}
-          onTestConnection={() => void reload()}
+          onTestConnection={() => void handleTestConnection()}
+          connectionTest={connectionTest}
+          connectionTesting={connectionTesting}
         />
 
         {inspectMode && hoverRune !== null ? (

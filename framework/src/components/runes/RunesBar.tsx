@@ -14,10 +14,12 @@ import {
   X,
 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from "react";
+import { Button } from "@/components/ui/button";
 import { COMPILE_PRESETS, missingPresetEntities } from "@/lib/compile/presets";
 import type { CompileResult, ModelSlot } from "@/lib/compile/types";
 import type { HostingMode } from "@/lib/compile/model-router";
 import type { VersionSummary } from "@/lib/db/session-store";
+import type { ConnectionTestResult, ConnectionTestStatus } from "@/lib/server/connection-service";
 import type { CheckStatus } from "@/lib/runes/engine";
 import type { StoredRecord } from "@/lib/runes/schema";
 import {
@@ -86,9 +88,21 @@ interface RunesBarProps {
   activation: ActivationInfo | null;
   lastLatencyMs: number | null;
   onTestConnection: () => void;
+  connectionTest: ConnectionTestResult | null;
+  connectionTesting: boolean;
 }
 
 type DrawerTab = "inspect" | "verify" | "activate";
+
+const CONNECTION_TEST_TONES: Record<
+  ConnectionTestStatus,
+  { box: string; text: string; dot: string }
+> = {
+  ready: { box: "bg-success-soft", text: "text-success", dot: "var(--r-success)" },
+  model_missing: { box: "bg-warning-soft", text: "text-warning", dot: "var(--r-warning)" },
+  error: { box: "bg-danger-soft", text: "text-danger", dot: "var(--r-danger)" },
+  offline: { box: "bg-surface-alt", text: "text-muted-foreground", dot: "var(--r-text-muted)" },
+};
 
 const CHECK_TONES: Record<CheckStatus, string> = {
   passed: "var(--brand-ok)",
@@ -212,6 +226,8 @@ export function RunesBar({
   activation,
   lastLatencyMs,
   onTestConnection,
+  connectionTest,
+  connectionTesting,
 }: RunesBarProps) {
   const [prompt, setPrompt] = useState("");
   const [runMode, setRunMode] = useState<RunMode>("live");
@@ -527,6 +543,9 @@ export function RunesBar({
       : "Verify failed";
   }
 
+  const connectionTestTone =
+    connectionTest === null ? null : CONNECTION_TEST_TONES[connectionTest.status];
+
   return (
     <div
       className="pointer-events-none fixed inset-x-0 bottom-4 z-30 flex justify-center px-4"
@@ -574,15 +593,29 @@ export function RunesBar({
               />
             </div>
             <div className="mt-3 flex items-center gap-2">
-              <button type="button" className="btn btn--ghost btn--sm" onClick={onTestConnection}>
-                Test connection
-              </button>
+              <Button
+                variant="outline"
+                size="sm"
+                disabled={connectionTesting}
+                onClick={onTestConnection}
+              >
+                {connectionTesting ? "Testing..." : "Test connection"}
+              </Button>
               <span className="text-xs text-[var(--brand-muted)]">
                 {hostingMode === "offline-preset"
                   ? "No model calls. Ideas and presets only."
-                  : "Reloads the session and checks the hosting mode."}
+                  : "Calls GET /models on the endpoint and checks the configured model."}
               </span>
             </div>
+            {connectionTest === null || connectionTestTone === null ? null : (
+              <p
+                role="status"
+                className={`mt-2 flex items-start gap-2 rounded-[var(--r-radius-control)] px-3 py-2 text-xs font-semibold ${connectionTestTone.box} ${connectionTestTone.text}`}
+              >
+                <span className="dot mt-1" style={{ background: connectionTestTone.dot }} />
+                {connectionTest.message}
+              </p>
+            )}
           </section>
         ) : null}
 
