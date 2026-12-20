@@ -1,12 +1,16 @@
 import { describe, expect, it, vi } from "vitest";
 import {
   AUTO_ACTIVATE_STORAGE_KEY,
+  DEFAULT_RESULT_DISMISS_SEC,
   readAutoActivate,
+  readResultDismissSec,
   readVoiceEnabled,
+  RESULT_DISMISS_STORAGE_KEY,
   setAutoActivatePreference,
   subscribeAutoActivate,
   VOICE_ENABLED_STORAGE_KEY,
   writeAutoActivate,
+  writeResultDismissSec,
   writeVoiceEnabled,
   type StorageLike,
 } from "./preferences";
@@ -101,5 +105,41 @@ describe("voice input preference", () => {
     writeVoiceEnabled(storage, true);
 
     expect(readAutoActivate(storage)).toBe(false);
+  });
+});
+
+describe("result auto-hide preference", () => {
+  it("defaults to 3 seconds", () => {
+    expect(DEFAULT_RESULT_DISMISS_SEC).toBe(3);
+    expect(readResultDismissSec(memoryStorage())).toBe(3);
+    expect(readResultDismissSec(null)).toBe(3);
+  });
+
+  it("persists the chosen value under runes:result-dismiss-sec", () => {
+    const storage = memoryStorage();
+
+    writeResultDismissSec(storage, 10);
+    expect(RESULT_DISMISS_STORAGE_KEY).toBe("runes:result-dismiss-sec");
+    expect(storage.setItem).toHaveBeenCalledWith("runes:result-dismiss-sec", "10");
+    expect(readResultDismissSec(storage)).toBe(10);
+
+    writeResultDismissSec(storage, 0);
+    expect(readResultDismissSec(storage)).toBe(0);
+  });
+
+  it("falls back to 3 for unknown or broken values", () => {
+    const broken: StorageLike = {
+      getItem: () => {
+        throw new Error("denied");
+      },
+      setItem: () => {
+        throw new Error("denied");
+      },
+    };
+
+    expect(readResultDismissSec(memoryStorage({ [RESULT_DISMISS_STORAGE_KEY]: "7" }))).toBe(3);
+    expect(readResultDismissSec(memoryStorage({ [RESULT_DISMISS_STORAGE_KEY]: "abc" }))).toBe(3);
+    expect(readResultDismissSec(broken)).toBe(3);
+    expect(() => writeResultDismissSec(broken, 5)).not.toThrow();
   });
 });

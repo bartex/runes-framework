@@ -7,6 +7,7 @@ import {
   connectionState,
   effectiveCompileMode,
   formatHistoryTime,
+  formatOperations,
   formatVoiceTime,
   historyRows,
   HOSTING_INFO,
@@ -306,5 +307,13 @@ describe("auto-minimize", () => {
     expect(canAutoMinimize({ ...idle, drawerOpen: true })).toBe(false);
     expect(canAutoMinimize({ ...idle, moreOpen: true })).toBe(false);
     expect(canAutoMinimize({ ...idle, sheetOpen: true })).toBe(false);
+  });
+});
+
+describe("drawer subtitle", () => {
+  it("uses singular and plural operations", () => {
+    expect(formatOperations(1)).toBe("1 operation");
+    expect(formatOperations(0)).toBe("0 operations");
+    expect(formatOperations(6)).toBe("6 operations");
   });
 });

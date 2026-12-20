@@ -22,8 +22,10 @@ import {
   useRef,
   useState,
   useSyncExternalStore,
+  type ReactNode,
 } from "react";
 import { Button } from "@/components/ui/button";
+import { cn } from "@/lib/ui/cn";
 import { COMPILE_PRESETS, missingPresetEntities } from "@/lib/compile/presets";
 import type { CompileResult, ModelSlot } from "@/lib/compile/types";
 import type { HostingMode } from "@/lib/compile/model-router";
@@ -37,6 +39,7 @@ import {
   connectionState,
   effectiveCompileMode,
   formatHistoryTime,
+  formatOperations,
   formatVoiceTime,
   historyRows,
   HOSTING_INFO,
@@ -59,8 +62,12 @@ import {
 } from "@/lib/ui/runes-bar";
 import { AudioCaptureError, startAudioCapture, type AudioCapture } from "@/lib/ui/audio-capture";
 import {
+  getResultDismissSnapshot,
   getVoiceEnabledSnapshot,
+  RESULT_DISMISS_OPTIONS,
   serverPreferenceSnapshot,
+  serverResultDismissSnapshot,
+  setResultDismissPreference,
   setVoiceEnabledPreference,
   subscribePreferences,
 } from "@/lib/ui/preferences";
@@ -229,6 +236,34 @@ function Metric({ label, value }: { label: string; value: string }) {
   );
 }
 
+const MOTION_EASE = "ease-[cubic-bezier(0.22,1,0.36,1)]";
+const MILLISECONDS_PER_SECOND = 1000;
+
+function dismissOptionLabel(seconds: number): string {
+  if (seconds === 0) {
+    return "Off";
+  }
+
+  return `${seconds}s`;
+}
+
+function Reveal({ open, children }: { open: boolean; children: ReactNode }) {
+  return (
+    <div
+      inert={!open}
+      aria-hidden={!open}
+      className={cn(
+        "grid transition-[grid-template-rows,opacity,translate] duration-200 motion-reduce:transition-none",
+        MOTION_EASE,
+        open ? "grid-rows-[1fr] translate-y-0 opacity-100" : "pointer-events-none",
+        open ? "" : "grid-rows-[0fr] translate-y-1.5 opacity-0",
+      )}
+    >
+      <div className={cn("min-h-0", open ? "overflow-visible" : "overflow-hidden")}>{children}</div>
+    </div>
+  );
+}
+
 function ConnectionRow({ label, value }: { label: string; value: string }) {
   return (
     <div className="flex min-w-0 items-center justify-between gap-3 py-1">
@@ -320,6 +355,12 @@ export function RunesBar({
     serverShortcutLabel,
   );
   const openLabel = useSyncExternalStore(subscribeNothing, clientOpenLabel, serverOpenLabel);
+  const resultDismissSec = useSyncExternalStore(
+    subscribePreferences,
+    getResultDismissSnapshot,
+    serverResultDismissSnapshot,
+  );
+  const [drawerHovered, setDrawerHovered] = useState(false);
   const [voice, dispatchVoice] = useReducer(voiceReducer, VOICE_INITIAL);
   const [voiceNotice, setVoiceNotice] = useState<string | null>(null);
   const [levels, setLevels] = useState<number[]>(() => voiceLevels(0));
@@ -382,6 +423,7 @@ export function RunesBar({
       }
 
       setDrawerTab(null);
+      setDrawerHovered(false);
       setDrawerOpen(true);
       dispatchPanel({ type: "dismiss" });
       setVoiceNotice(null);
@@ -536,6 +578,28 @@ export function RunesBar({
 
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [cancelVoice, moreOpen, sheet, showDrawer, voice.phase]);
+
+  const autoHideActive =
+    showDrawer &&
+    activation !== null &&
+    compileError === null &&
+    !compiling &&
+    resultDismissSec > 0 &&
+    !drawerHovered &&
+    activeTab === "activate";
+
+  useEffect(() => {
+    if (!autoHideActive) {
+      return;
+    }
+
+    const timer = window.setTimeout(
+      () => setDrawerOpen(false),
+      resultDismissSec * MILLISECONDS_PER_SECOND,
+    );
+
+    return () => window.clearTimeout(timer);
+  }, [autoHideActive, resultDismissSec, activation]);
 
   useEffect(() => {
     if (minimized || !focusOnExpandRef.current) {
@@ -825,19 +889,36 @@ export function RunesBar({
       className="pointer-events-none fixed inset-x-0 bottom-4 z-30 flex justify-center px-4"
       data-rune-ignore-inspect=""
     >
-      {minimized ? (
-        <button
-          type="button"
-          aria-label={`Open Runes · ${openLabel}`}
-          title={`Open Runes · ${openLabel}`}
-          className="pointer-events-auto inline-flex h-11 w-11 items-center justify-center rounded-full border border-[var(--brand-line)] bg-[var(--brand-surface)] shadow-[0_1px_0_rgba(11,15,13,0.04),0_14px_32px_-16px_rgba(11,15,13,0.45)] transition-transform hover:scale-105 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--brand-deep)]"
-          onClick={expandBar}
-        >
-          <ShuttleMark size={20} status={threadStatus} title="runes" />
-        </button>
-      ) : null}
-      <div ref={rootRef} hidden={minimized} className="pointer-events-auto w-full max-w-[880px]">
-        {sheet === "history" ? (
+      <button
+        type="button"
+        inert={!minimized}
+        aria-hidden={!minimized}
+        aria-label={`Open Runes · ${openLabel}`}
+        title={`Open Runes · ${openLabel}`}
+        className={cn(
+          "absolute bottom-0 left-1/2 inline-flex h-11 w-11 -translate-x-1/2 items-center justify-center rounded-full border border-[var(--brand-line)] bg-[var(--brand-surface)] shadow-[0_1px_0_rgba(11,15,13,0.04),0_14px_32px_-16px_rgba(11,15,13,0.45)]",
+          "transition-[opacity,scale] duration-[240ms] motion-reduce:transition-none",
+          MOTION_EASE,
+          "focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--brand-deep)]",
+          minimized ? "pointer-events-auto scale-100 opacity-100 hover:scale-105" : "",
+          minimized ? "" : "pointer-events-none scale-75 opacity-0",
+        )}
+        onClick={expandBar}
+      >
+        <ShuttleMark size={20} status={threadStatus} title="runes" />
+      </button>
+      <div
+        ref={rootRef}
+        inert={minimized}
+        aria-hidden={minimized}
+        className={cn(
+          "w-full transition-[max-width,opacity,scale] duration-[240ms] motion-reduce:transition-none",
+          MOTION_EASE,
+          minimized ? "pointer-events-none max-w-11 scale-[0.96] opacity-0" : "",
+          minimized ? "" : "pointer-events-auto max-w-[880px] scale-100 opacity-100",
+        )}
+      >
+        <Reveal open={sheet === "history"}>
           <section aria-label="Version history" className={panelClass("p-4")}>
             <div className="mb-3 flex items-center justify-between gap-3">
               <div className="flex min-w-0 items-center gap-2">
@@ -936,17 +1017,22 @@ export function RunesBar({
               </div>
             )}
           </section>
-        ) : null}
+        </Reveal>
 
-        {showDrawer ? (
-          <section aria-label="Result" className={panelClass("p-4")}>
+        <Reveal open={showDrawer}>
+          <section
+            aria-label="Result"
+            className={panelClass("p-4")}
+            onPointerEnter={() => setDrawerHovered(true)}
+            onPointerLeave={() => setDrawerHovered(false)}
+          >
             <div className="mb-3 flex items-start justify-between gap-3">
               <div className="min-w-0">
                 <h3 className="truncate text-sm">{resultTitle}</h3>
                 <p className="num mt-0.5 font-mono text-[11px] text-[var(--brand-muted)]">
                   {compileResult === null
                     ? ""
-                    : `${opsCount} operations · ${compileResult.metrics?.latencyMs ?? 0} ms`}
+                    : `${formatOperations(opsCount)} · ${compileResult.metrics?.latencyMs ?? 0} ms`}
                 </p>
               </div>
               <button
@@ -1091,7 +1177,7 @@ export function RunesBar({
                     )}
                     <details className="mt-3">
                       <summary className="cursor-pointer text-xs font-semibold">
-                        {opsCount} operations in the atomic diff
+                        {formatOperations(opsCount)} in the atomic diff
                       </summary>
                       <ul className="scroll-thin mt-2 max-h-32 space-y-1 overflow-auto font-mono text-[10px]">
                         {diffOpsOf(compileResult.diff).map((op, index) => (
@@ -1139,9 +1225,9 @@ export function RunesBar({
               </>
             )}
           </section>
-        ) : null}
+        </Reveal>
 
-        {moreOpen ? (
+        <Reveal open={moreOpen}>
           <section aria-label="More" className={panelClass("p-3")}>
             <div className="mb-2 flex items-center justify-between px-1">
               <h3 className="text-sm">More</h3>
@@ -1203,6 +1289,38 @@ export function RunesBar({
                   </p>
                 </div>
                 <Toggle checked={autoApply} onChange={onToggleAutoApply} label="Auto-activate" />
+              </div>
+
+              <div className="flex items-center justify-between gap-3 rounded-[7px] px-1.5 py-1.5">
+                <div>
+                  <p className="text-[13px] font-semibold">Auto-hide result</p>
+                  <p className="text-xs text-[var(--brand-muted)]">
+                    Close the result after activation. Hover keeps it open.
+                  </p>
+                </div>
+                <div
+                  role="radiogroup"
+                  aria-label="Auto-hide result"
+                  className="flex shrink-0 rounded-full border border-[var(--brand-line)] p-0.5"
+                >
+                  {RESULT_DISMISS_OPTIONS.map((seconds) => (
+                    <button
+                      key={seconds}
+                      type="button"
+                      role="radio"
+                      aria-checked={resultDismissSec === seconds}
+                      className={cn(
+                        "num h-6 rounded-full px-2.5 font-mono text-[11px] font-semibold",
+                        resultDismissSec === seconds
+                          ? "bg-[var(--brand-deep)] text-white"
+                          : "text-[var(--brand-ink)] hover:bg-[var(--brand-hover)]",
+                      )}
+                      onClick={() => setResultDismissPreference(seconds)}
+                    >
+                      {dismissOptionLabel(seconds)}
+                    </button>
+                  ))}
+                </div>
               </div>
 
               <div className="flex items-center justify-between gap-3 rounded-[7px] px-1.5 py-1.5">
@@ -1284,9 +1402,11 @@ export function RunesBar({
               )}
             </div>
           </section>
-        ) : null}
+        </Reveal>
 
-        {focused && prompt.trim().length === 0 && !compiling && voice.phase === "idle" ? (
+        <Reveal
+          open={focused && prompt.trim().length === 0 && !compiling && voice.phase === "idle"}
+        >
           <section aria-label="Ideas" className={panelClass("p-3")}>
             <p className="mb-1 px-1 text-[11px] text-[var(--brand-muted)]">
               Ideas · click to fill the field, Enter to run
@@ -1309,10 +1429,10 @@ export function RunesBar({
               ))}
             </ul>
           </section>
-        ) : null}
+        </Reveal>
 
         <div
-          className="relative flex h-11 items-center gap-1.5 rounded-[11px] border border-[var(--brand-line)] bg-[var(--brand-surface)] pr-1.5 pl-2.5 shadow-[0_1px_0_rgba(11,15,13,0.04),0_18px_40px_-22px_rgba(11,15,13,0.38)]"
+          className="relative flex h-11 items-center overflow-hidden gap-1.5 rounded-[11px] border border-[var(--brand-line)] bg-[var(--brand-surface)] pr-1.5 pl-2.5 shadow-[0_1px_0_rgba(11,15,13,0.04),0_18px_40px_-22px_rgba(11,15,13,0.38)]"
           role="group"
           aria-label="Runes panel"
         >

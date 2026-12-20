@@ -269,6 +269,14 @@ export function canAutoMinimize(state: AutoMinimizeState): boolean {
   return state.prompt.trim().length === 0;
 }
 
+export function formatOperations(count: number): string {
+  if (count === 1) {
+    return "1 operation";
+  }
+
+  return `${count} operations`;
+}
+
 export function formatHistoryTime(iso: string): string {
   const date = new Date(iso);
 
