@@ -206,6 +206,32 @@ export function appendGraphVersion(
   append();
 }
 
+export function truncateGraphVersionsAfter(
+  database: RunesDatabase,
+  sessionId: string,
+  targetVersion: number,
+  expectedVersion?: number,
+  now: Date = new Date(),
+): void {
+  const truncate = database.transaction(() => {
+    const current = getCurrentVersion(database, sessionId);
+
+    if (expectedVersion !== undefined && current.version !== expectedVersion) {
+      throw new VersionConflictError(expectedVersion, current.version);
+    }
+
+    const removeNewer = database.prepare(
+      "DELETE FROM graph_versions WHERE session_id = ? AND version > ?",
+    );
+    removeNewer.run(sessionId, targetVersion);
+
+    const touch = database.prepare("UPDATE sessions SET last_seen_at = ? WHERE id = ?");
+    touch.run(now.toISOString(), sessionId);
+  });
+
+  truncate();
+}
+
 export function loadSessionState(database: RunesDatabase, sessionId: string): SessionState {
   const session = findSession(database, sessionId);
 

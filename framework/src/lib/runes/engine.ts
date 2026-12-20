@@ -797,11 +797,10 @@ export function rollback(history: readonly GraphVersion[], targetVersion: number
     return { ok: false, code: "already_current", message };
   }
 
-  const newVersion = currentVersion + 1;
   const restored = structuredClone(target.graph);
-  restored.version = newVersion;
+  restored.version = targetVersion;
 
-  return { ok: true, graph: restored, targetVersion, newVersion };
+  return { ok: true, graph: restored, targetVersion, newVersion: targetVersion };
 }
 
 export function computeNextState(

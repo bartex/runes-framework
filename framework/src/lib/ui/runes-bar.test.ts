@@ -13,7 +13,9 @@ import {
   PANEL_INITIAL,
   panelReducer,
   redactEndpoint,
+  ROLLBACK_HINT,
   rollbackImpact,
+  rollbackWarning,
   SHUTTLE_THREAD_COLORS,
   shuttleStatus,
   versionLabel,
@@ -38,7 +40,7 @@ const history: VersionSummary[] = [
   },
   {
     version: 3,
-    summary: "Rollback to v1",
+    summary: "Trim canvas",
     createdAt: "2026-12-16T10:50:00.000Z",
     entityIds: ["asset", "alarm"],
   },
@@ -179,6 +181,25 @@ describe("version history", () => {
     expect(toV1).toEqual({ version: 1, removedRecords: 2, removedEntities: ["work_order"] });
     expect(toV2).toEqual({ version: 2, removedRecords: 0, removedEntities: [] });
     expect(rollbackImpact(history, 9, records)).toBeNull();
+  });
+
+  it("says rollback discards newer versions and keeps the record-loss warning", () => {
+    const impact = rollbackImpact(history, 1, records);
+
+    expect(impact).not.toBeNull();
+    if (impact === null) {
+      return;
+    }
+
+    expect(rollbackWarning(impact)).toBe(
+      "Rolling back to v1 discards newer versions and removes 2 work_order records.",
+    );
+    expect(
+      rollbackWarning({ version: 2, removedRecords: 1, removedEntities: ["work_order"] }),
+    ).toBe("Rolling back to v2 discards newer versions and removes 1 work_order record.");
+    expect(ROLLBACK_HINT).toBe(
+      "Rolling back returns to that version and discards every newer version.",
+    );
   });
 
   it("labels versions and times for the sheet", () => {

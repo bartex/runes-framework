@@ -205,6 +205,20 @@ export function rollbackImpact(
   return { version: targetVersion, removedRecords: removed.length, removedEntities };
 }
 
+export const ROLLBACK_HINT =
+  "Rolling back returns to that version and discards every newer version.";
+
+export function rollbackWarning(impact: RollbackImpact): string {
+  let removed = "no records";
+
+  if (impact.removedEntities.length > 0) {
+    const noun = impact.removedRecords === 1 ? "record" : "records";
+    removed = `${impact.removedRecords} ${impact.removedEntities.join(", ")} ${noun}`;
+  }
+
+  return `Rolling back to v${impact.version} discards newer versions and removes ${removed}.`;
+}
+
 export function formatHistoryTime(iso: string): string {
   const date = new Date(iso);
 

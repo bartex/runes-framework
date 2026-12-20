@@ -663,7 +663,7 @@ describe("rollback", () => {
     { version: 3, graph: graphThree, diff: null, summary: "Trim", createdAt: "" },
   ];
 
-  it("appends a new version with the target state instead of rewinding", () => {
+  it("restores the target version in place instead of appending a new version", () => {
     const result = rollback(history, 1);
 
     expect(result.ok).toBe(true);
@@ -671,10 +671,12 @@ describe("rollback", () => {
       return;
     }
 
-    expect(result.graph.version).toBe(4);
+    expect(result.graph.version).toBe(1);
+    expect(result.targetVersion).toBe(1);
+    expect(result.newVersion).toBe(1);
     expect(result.graph.entities.some((entity) => entity.id === "work_order")).toBe(false);
-    expect(result.newVersion).toBe(4);
     expect(result.graph).not.toBe(industrialPlantGraph);
+    expect(result.graph).toEqual(industrialPlantGraph);
   });
 
   it("refuses unknown, current and empty targets", () => {

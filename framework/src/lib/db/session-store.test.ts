@@ -10,6 +10,7 @@ import {
   getHistory,
   loadSessionState,
   resetSession,
+  truncateGraphVersionsAfter,
   VersionConflictError,
 } from "./session-store";
 
@@ -123,16 +124,36 @@ describe("session store", () => {
     );
   });
 
-  it("rolls back by appending a new version, so history only grows", () => {
+  it("truncates newer versions so the next append reuses the next number", () => {
+    ensureSession(database, SESSION_A, industrialPlantPreset);
+    appendWorkOrders(SESSION_A);
+    const history = getHistory(database, SESSION_A);
+    const thirdGraph = { ...history[1].graph, version: 3 };
+    appendGraphVersion(database, SESSION_A, thirdGraph, null, "Trim");
+    const now = new Date("2026-12-20T12:00:00.000Z");
+
+    truncateGraphVersionsAfter(database, SESSION_A, 1, 3, now);
+
+    const after = getHistory(database, SESSION_A);
+    expect(after.map((entry) => entry.version)).toEqual([1]);
+    expect(after[0].graph.entities.some((entity) => entity.id === "work_order")).toBe(false);
+
+    const sessionRow = database
+      .prepare("SELECT last_seen_at FROM sessions WHERE id = ?")
+      .get(SESSION_A) as { last_seen_at: string };
+    expect(sessionRow.last_seen_at).toBe(now.toISOString());
+
+    appendWorkOrders(SESSION_A);
+    expect(getHistory(database, SESSION_A).map((entry) => entry.version)).toEqual([1, 2]);
+  });
+
+  it("refuses to truncate when expectedVersion is stale", () => {
     ensureSession(database, SESSION_A, industrialPlantPreset);
     appendWorkOrders(SESSION_A);
 
-    const history = getHistory(database, SESSION_A);
-    const restored = { ...history[0].graph, version: 3 };
-    appendGraphVersion(database, SESSION_A, restored, null, "Rollback to v1");
-
-    const after = getHistory(database, SESSION_A);
-    expect(after.map((entry) => entry.version)).toEqual([1, 2, 3]);
-    expect(after[2].graph.entities.some((entity) => entity.id === "work_order")).toBe(false);
+    expect(() => truncateGraphVersionsAfter(database, SESSION_A, 1, 1)).toThrow(
+      VersionConflictError,
+    );
+    expect(getHistory(database, SESSION_A).map((entry) => entry.version)).toEqual([1, 2]);
   });
 });

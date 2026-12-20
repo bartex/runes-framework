@@ -159,30 +159,43 @@ describe("schema upgrades on existing records", () => {
 });
 
 describe("rollback", () => {
-  it("appends a new version and prunes records of entities the target does not have", () => {
+  it("returns to the target version, truncates newer ones and prunes removed records", () => {
     addWorkOrders();
     const workOrder = openWorkOrder();
 
     const response = unwrap(rollbackGraph(database, SESSION, { targetVersion: 1 }));
     const state = unwrap(openSession(database, SESSION));
 
-    expect(response.newVersion).toBe(3);
-    expect(response.graph.version).toBe(3);
-    expect(state.history.map((entry) => entry.version)).toEqual([1, 2, 3]);
+    expect(response.newVersion).toBe(1);
+    expect(response.targetVersion).toBe(1);
+    expect(response.graph.version).toBe(1);
+    expect(state.graph.version).toBe(1);
+    expect(state.history.map((entry) => entry.version)).toEqual([1]);
     expect(state.records.some((record) => record.id === workOrder.id)).toBe(false);
     expect(
       errorOf(runAction(database, SESSION, "close_work_order", { recordId: workOrder.id })),
     ).toMatchObject({ status: 404, code: "action_not_found" });
   });
 
-  it("supports redo by rolling back to the version it left", () => {
+  it("makes the next applied diff version 2 after rolling back from v3 to v1", () => {
     addWorkOrders();
-    unwrap(rollbackGraph(database, SESSION, { targetVersion: 1 }));
+    const trimDiff = {
+      summary: "Remove pressure KPI",
+      ops: [{ op: "remove_dashboard_block", blockId: "pressure_kpi" }],
+    };
+    unwrap(applyGraphDiff(database, SESSION, { diff: trimDiff, expectedVersion: 2 }));
 
-    const redone = unwrap(rollbackGraph(database, SESSION, { targetVersion: 2 }));
+    const rolledBack = unwrap(rollbackGraph(database, SESSION, { targetVersion: 1 }));
+    expect(rolledBack.newVersion).toBe(1);
 
-    expect(redone.newVersion).toBe(4);
-    expect(redone.graph.entities.some((entity) => entity.id === "work_order")).toBe(true);
+    const next = unwrap(
+      applyGraphDiff(database, SESSION, { diff: workOrdersDiff, expectedVersion: 1 }),
+    );
+    const state = unwrap(openSession(database, SESSION));
+
+    expect(next.graph.version).toBe(2);
+    expect(state.history.map((entry) => entry.version)).toEqual([1, 2]);
+    expect(state.graph.entities.some((entity) => entity.id === "work_order")).toBe(true);
   });
 
   it("refuses a stale expectedVersion and reports the current one", () => {

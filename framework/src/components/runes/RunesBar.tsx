@@ -33,7 +33,9 @@ import {
   HOSTING_INFO,
   PANEL_INITIAL,
   panelReducer,
+  ROLLBACK_HINT,
   rollbackImpact,
+  rollbackWarning,
   shuttleStatus,
   versionLabel,
   VOICE_INITIAL,
@@ -673,6 +675,8 @@ export function RunesBar({
               </button>
             </div>
 
+            <p className="mb-2 text-xs text-[var(--brand-muted)]">{ROLLBACK_HINT}</p>
+
             <ul className="scroll-thin flex max-h-64 flex-col gap-1 overflow-y-auto">
               {rows.map((row) => (
                 <li
@@ -719,11 +723,7 @@ export function RunesBar({
                 className="mt-3 flex flex-wrap items-center gap-2 rounded-[7px] border border-[var(--brand-line)] bg-[var(--brand-warn-soft)] px-3 py-2 text-xs"
               >
                 <span className="dot" style={{ background: "var(--brand-warn)" }} />
-                <span className="flex-1">
-                  Rolling back to v{pendingRollback.version} removes{" "}
-                  {pendingRollback.removedRecords} {pendingRollback.removedEntities.join(", ")}{" "}
-                  {pendingRollback.removedRecords === 1 ? "record" : "records"}.
-                </span>
+                <span className="flex-1">{rollbackWarning(pendingRollback)}</span>
                 <button
                   type="button"
                   className="btn btn--ghost btn--sm"

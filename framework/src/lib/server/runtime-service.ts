@@ -10,6 +10,7 @@ import {
   getHistory,
   loadSessionState,
   resetSession,
+  truncateGraphVersionsAfter,
   VersionConflictError,
   type SessionState,
 } from "@/lib/db/session-store";
@@ -325,9 +326,8 @@ export function rollbackGraph(
     }
 
     const now = new Date();
-    const summary = `Rollback to v${result.targetVersion}`;
 
-    appendGraphVersion(database, sessionId, result.graph, null, summary, current.version, now);
+    truncateGraphVersionsAfter(database, sessionId, result.targetVersion, current.version, now);
     pruneOrphanRecords(database, sessionId, entityIdsOf(result.graph));
 
     return succeed({

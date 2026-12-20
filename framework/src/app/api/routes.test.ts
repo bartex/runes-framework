@@ -8,6 +8,7 @@ import { POST as compileRoute } from "./compile/route";
 import { POST as connectionTestRoute } from "./connection/test/route";
 import { POST as ingestRoute } from "./ingest/route";
 import { POST as applyRoute } from "./graph/apply/route";
+import { POST as rollbackRoute } from "./graph/rollback/route";
 import { POST as resetRoute } from "./session/reset/route";
 import { GET as sessionRoute } from "./session/route";
 
@@ -271,5 +272,62 @@ describe("connection test over HTTP", () => {
     expect(body.hostingMode).toBe("offline-preset");
     expect(body.modelFound).toBe(false);
     expect(body.latencyMs).toBe(0);
+  });
+});
+
+describe("rollback over HTTP", () => {
+  it("truncates newer versions and the next apply becomes v2", async () => {
+    await resetRoute(jsonRequest("/api/session/reset", {}, sessionHeaders(TEST_SESSION)));
+
+    const applyResponse = await applyRoute(
+      jsonRequest(
+        "/api/graph/apply",
+        { diff: workOrdersDiff, expectedVersion: 1 },
+        sessionHeaders(TEST_SESSION),
+      ),
+    );
+    expect(applyResponse.status).toBe(200);
+
+    const rollbackResponse = await rollbackRoute(
+      jsonRequest(
+        "/api/graph/rollback",
+        { targetVersion: 1, expectedVersion: 2 },
+        sessionHeaders(TEST_SESSION),
+      ),
+    );
+    const rollbackBody = await rollbackResponse.json();
+
+    expect(rollbackResponse.status).toBe(200);
+    expect(rollbackBody.newVersion).toBe(1);
+    expect(rollbackBody.targetVersion).toBe(1);
+    expect(rollbackBody.graph.version).toBe(1);
+
+    const sessionResponse = await sessionRoute(
+      new NextRequest(`${BASE_URL}/api/session`, { headers: sessionHeaders(TEST_SESSION) }),
+    );
+    const sessionBody = await sessionResponse.json();
+    expect(sessionBody.history.map((entry: { version: number }) => entry.version)).toEqual([1]);
+    expect(sessionBody.graph.version).toBe(1);
+
+    const staleResponse = await rollbackRoute(
+      jsonRequest(
+        "/api/graph/rollback",
+        { targetVersion: 1, expectedVersion: 2 },
+        sessionHeaders(TEST_SESSION),
+      ),
+    );
+    expect(staleResponse.status).toBe(409);
+
+    const nextApply = await applyRoute(
+      jsonRequest(
+        "/api/graph/apply",
+        { diff: workOrdersDiff, expectedVersion: 1 },
+        sessionHeaders(TEST_SESSION),
+      ),
+    );
+    const nextBody = await nextApply.json();
+
+    expect(nextApply.status).toBe(200);
+    expect(nextBody.graph.version).toBe(2);
   });
 });
