@@ -2,6 +2,7 @@
 
 import { ChevronDown, Check } from "lucide-react";
 import { useEffect, useId, useRef, useState, type KeyboardEvent } from "react";
+import { createPortal } from "react-dom";
 import { cn } from "@/lib/ui/cn";
 
 export interface SelectOption {
@@ -23,8 +24,47 @@ export interface SelectProps {
 const TRIGGER_CLASSES =
   "flex h-[var(--r-control-h)] w-full items-center justify-between gap-2 rounded-[var(--r-radius-control)] border border-border-strong bg-surface px-2.5 text-[13px] text-foreground transition-[border-color,box-shadow] duration-150 outline-none focus:border-[var(--r-accent)] focus:ring-[3px] focus:ring-accent-soft aria-invalid:border-danger aria-invalid:ring-danger-soft";
 
+const LIST_MAX_HEIGHT_PX = 240;
+const LIST_GAP_PX = 4;
+const VIEWPORT_MARGIN_PX = 8;
+const PORTAL_HOST_SELECTOR = ".runes-root";
+
+interface ListPosition {
+  top?: number;
+  bottom?: number;
+  left: number;
+  width: number;
+  maxHeight: number;
+}
+
+function portalHostFor(trigger: HTMLElement): HTMLElement {
+  const themed = trigger.closest<HTMLElement>(PORTAL_HOST_SELECTOR);
+
+  return themed ?? document.body;
+}
+
+function listPositionFor(trigger: HTMLElement): ListPosition {
+  const rect = trigger.getBoundingClientRect();
+  const spaceBelow = window.innerHeight - rect.bottom - VIEWPORT_MARGIN_PX;
+  const spaceAbove = rect.top - VIEWPORT_MARGIN_PX;
+  const opensUp = spaceBelow < LIST_MAX_HEIGHT_PX && spaceAbove > spaceBelow;
+  const available = opensUp ? spaceAbove : spaceBelow;
+  const maxHeight = Math.max(Math.min(LIST_MAX_HEIGHT_PX, available - LIST_GAP_PX), 96);
+
+  if (opensUp) {
+    return {
+      bottom: window.innerHeight - rect.top + LIST_GAP_PX,
+      left: rect.left,
+      width: rect.width,
+      maxHeight,
+    };
+  }
+
+  return { top: rect.bottom + LIST_GAP_PX, left: rect.left, width: rect.width, maxHeight };
+}
+
 const LIST_CLASSES =
-  "absolute z-30 mt-1 max-h-60 w-full overflow-auto rounded-[var(--r-radius-control)] border border-border bg-surface py-1 text-[13px] shadow-[0_18px_44px_-16px_color-mix(in_srgb,var(--r-text)_32%,transparent)]";
+  "fixed z-[60] overflow-auto rounded-[var(--r-radius-control)] border border-border bg-surface py-1 text-[13px] shadow-[0_18px_44px_-16px_color-mix(in_srgb,var(--r-text)_32%,transparent)]";
 
 export function Select({
   value,
@@ -38,7 +78,10 @@ export function Select({
 }: SelectProps) {
   const [open, setOpen] = useState(false);
   const [activeIndex, setActiveIndex] = useState(0);
+  const [position, setPosition] = useState<ListPosition | null>(null);
+  const [portalHost, setPortalHost] = useState<HTMLElement | null>(null);
   const rootRef = useRef<HTMLDivElement>(null);
+  const triggerRef = useRef<HTMLButtonElement>(null);
   const listRef = useRef<HTMLUListElement>(null);
   const listboxId = useId();
 
@@ -50,20 +93,38 @@ export function Select({
     }
 
     const handlePointerDown = (event: MouseEvent) => {
-      if (rootRef.current === null) {
+      const target = event.target as Node;
+
+      if (rootRef.current?.contains(target) === true) {
         return;
       }
 
-      if (rootRef.current.contains(event.target as Node)) {
+      if (listRef.current?.contains(target) === true) {
         return;
       }
 
       setOpen(false);
     };
 
-    document.addEventListener("mousedown", handlePointerDown);
+    const handleReposition = () => {
+      const trigger = triggerRef.current;
 
-    return () => document.removeEventListener("mousedown", handlePointerDown);
+      if (trigger === null) {
+        return;
+      }
+
+      setPosition(listPositionFor(trigger));
+    };
+
+    document.addEventListener("mousedown", handlePointerDown);
+    window.addEventListener("scroll", handleReposition, true);
+    window.addEventListener("resize", handleReposition);
+
+    return () => {
+      document.removeEventListener("mousedown", handlePointerDown);
+      window.removeEventListener("scroll", handleReposition, true);
+      window.removeEventListener("resize", handleReposition);
+    };
   }, [open]);
 
   useEffect(() => {
@@ -107,6 +168,13 @@ export function Select({
   };
 
   const openWith = (index: number) => {
+    const trigger = triggerRef.current;
+
+    if (trigger !== null) {
+      setPosition(listPositionFor(trigger));
+      setPortalHost(portalHostFor(trigger));
+    }
+
     setActiveIndex(index);
     setOpen(true);
   };
@@ -165,6 +233,7 @@ export function Select({
   return (
     <div ref={rootRef} className="relative">
       <button
+        ref={triggerRef}
         type="button"
         id={id}
         role="combobox"
@@ -201,37 +270,47 @@ export function Select({
         />
       </button>
 
-      {open ? (
-        <ul
-          ref={listRef}
-          role="listbox"
-          id={listboxId}
-          aria-label={props["aria-label"]}
-          className={cn(LIST_CLASSES, "scroll-thin")}
-        >
-          {options.map((option, index) => (
-            <li
-              key={option.value}
-              role="option"
-              id={`${listboxId}-${index}`}
-              aria-selected={option.value === value}
-              className={cn(
-                "flex cursor-pointer items-center justify-between gap-2 px-2.5 py-1.5",
-                index === activeIndex ? "bg-hover" : "",
-              )}
-              onMouseEnter={() => setActiveIndex(index)}
-              onClick={() => choose(index)}
+      {open && position !== null && portalHost !== null
+        ? createPortal(
+            <ul
+              ref={listRef}
+              role="listbox"
+              id={listboxId}
+              aria-label={props["aria-label"]}
+              className={cn(LIST_CLASSES, "scroll-thin")}
+              style={{
+                top: position.top,
+                bottom: position.bottom,
+                left: position.left,
+                width: position.width,
+                maxHeight: position.maxHeight,
+              }}
             >
-              <span className={cn("truncate", option.value === value ? "font-semibold" : "")}>
-                {option.label}
-              </span>
-              {option.value === value ? (
-                <Check size={13} aria-hidden="true" className="shrink-0 text-primary" />
-              ) : null}
-            </li>
-          ))}
-        </ul>
-      ) : null}
+              {options.map((option, index) => (
+                <li
+                  key={option.value}
+                  role="option"
+                  id={`${listboxId}-${index}`}
+                  aria-selected={option.value === value}
+                  className={cn(
+                    "flex cursor-pointer items-center justify-between gap-2 px-2.5 py-1.5",
+                    index === activeIndex ? "bg-hover" : "",
+                  )}
+                  onMouseEnter={() => setActiveIndex(index)}
+                  onClick={() => choose(index)}
+                >
+                  <span className={cn("truncate", option.value === value ? "font-semibold" : "")}>
+                    {option.label}
+                  </span>
+                  {option.value === value ? (
+                    <Check size={13} aria-hidden="true" className="shrink-0 text-primary" />
+                  ) : null}
+                </li>
+              ))}
+            </ul>,
+            portalHost,
+          )
+        : null}
     </div>
   );
 }

@@ -96,7 +96,7 @@ export function ActionFormBlock({ block }: ActionFormBlockProps) {
 
   return (
     <form
-      className="scroll-thin @container flex h-full flex-col gap-3 overflow-auto"
+      className="@container flex h-full min-h-0 flex-col gap-2"
       onSubmit={(event) => {
         event.preventDefault();
         void submit();
@@ -104,55 +104,60 @@ export function ActionFormBlock({ block }: ActionFormBlockProps) {
     >
       <BlockHeader title={block.title} />
 
-      {needsRecord ? (
-        <div className="flex flex-col gap-1">
-          <Label htmlFor={`${formKey}_target`}>{entity.label}</Label>
-          <Select
-            id={`${formKey}_target`}
-            value={targetRecordId}
-            options={[
-              { value: "", label: `Choose a ${entity.label.toLowerCase()}` },
-              ...targetRecords.map((record) => ({ value: record.id, label: recordLabel(record) })),
-            ]}
-            onValueChange={setTargetRecordId}
-          />
-        </div>
-      ) : null}
+      <div className="scroll-thin -mx-1 flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto px-1 pb-1">
+        {needsRecord ? (
+          <div className="flex flex-col gap-1">
+            <Label htmlFor={`${formKey}_target`}>{entity.label}</Label>
+            <Select
+              id={`${formKey}_target`}
+              value={targetRecordId}
+              options={[
+                { value: "", label: `Choose a ${entity.label.toLowerCase()}` },
+                ...targetRecords.map((record) => ({
+                  value: record.id,
+                  label: recordLabel(record),
+                })),
+              ]}
+              onValueChange={setTargetRecordId}
+            />
+          </div>
+        ) : null}
 
-      <div className="grid grid-cols-1 gap-3 @sm:grid-cols-2">
-        {fields.map((field) => (
-          <FieldInput
-            key={field.id}
-            field={field}
-            value={values[field.id]}
-            options={options.get(field.id)}
-            invalid={error?.fields.includes(field.id) === true}
-            onChange={(value: Scalar) => setDraft(formKey, entity.id, field.id, value)}
-          />
-        ))}
+        <div className="grid grid-cols-1 gap-3 @sm:grid-cols-2">
+          {fields.map((field) => (
+            <FieldInput
+              key={field.id}
+              field={field}
+              value={values[field.id]}
+              options={options.get(field.id)}
+              invalid={error?.fields.includes(field.id) === true}
+              onChange={(value: Scalar) => setDraft(formKey, entity.id, field.id, value)}
+            />
+          ))}
+        </div>
+
+        {error === null ? null : (
+          <p
+            role="alert"
+            className="flex items-start gap-2 rounded-[var(--r-radius-control)] bg-danger-soft px-3 py-2 text-xs font-semibold"
+          >
+            <span className="dot mt-1" style={{ background: "var(--r-danger)" }} />
+            {error.message}
+          </p>
+        )}
+
+        {notice === null ? null : (
+          <p
+            role="status"
+            className="flex items-center gap-2 rounded-[var(--r-radius-control)] bg-success-soft px-3 py-2 text-xs font-semibold"
+          >
+            <span className="dot" style={{ background: "var(--r-success)" }} />
+            {notice}
+          </p>
+        )}
       </div>
 
-      {error === null ? null : (
-        <p
-          role="alert"
-          className="flex items-start gap-2 rounded-[var(--r-radius-control)] bg-danger-soft px-3 py-2 text-xs font-semibold"
-        >
-          <span className="dot mt-1" style={{ background: "var(--r-danger)" }} />
-          {error.message}
-        </p>
-      )}
-
-      {notice === null ? null : (
-        <p
-          role="status"
-          className="flex items-center gap-2 rounded-[var(--r-radius-control)] bg-success-soft px-3 py-2 text-xs font-semibold"
-        >
-          <span className="dot" style={{ background: "var(--r-success)" }} />
-          {notice}
-        </p>
-      )}
-
-      <div className="mt-auto flex items-center justify-between gap-3 pt-1">
+      <div className="flex shrink-0 items-center justify-between gap-3 pt-1">
         <span className="text-xs">
           {Object.keys(payload).length === 0 ? "" : "Draft is kept while the app changes"}
         </span>

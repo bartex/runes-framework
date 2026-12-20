@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { COMPILE_PRESETS } from "@/lib/compile/presets";
 import { industrialPlantGraph, industrialPlantPreset } from "@/lib/presets/industrial-plant";
 import type { AppGraph } from "@/lib/runes/schema";
-import { buildDynamicIdeas, MAX_IDEAS } from "./ideas";
+import { buildDynamicIdeas, MAX_IDEAS, withIndefiniteArticle } from "./ideas";
 
 const NOW = new Date("2026-12-20T12:00:00.000Z");
 const seed = industrialPlantPreset.buildSeed(NOW);
@@ -124,5 +124,28 @@ describe("buildDynamicIdeas", () => {
     }
 
     expect((performance.now() - started) / runs).toBeLessThan(1);
+  });
+});
+
+describe("withIndefiniteArticle", () => {
+  it("uses an before vowel sounds and a otherwise", () => {
+    expect(withIndefiniteArticle("oil pressure")).toBe("an oil pressure");
+    expect(withIndefiniteArticle("alarm")).toBe("an alarm");
+    expect(withIndefiniteArticle("Engine temp")).toBe("an Engine temp");
+    expect(withIndefiniteArticle("vibration")).toBe("a vibration");
+  });
+
+  it("writes an oil pressure chart idea", () => {
+    const ideas = buildDynamicIdeas({
+      graph: industrialPlantGraph,
+      records: seed.records,
+      telemetry: [
+        ...seed.telemetry,
+        { assetId: "asset-t1", metricKey: "oil_pressure", ts: NOW.toISOString(), value: 4.2 },
+      ],
+      offline: false,
+    });
+
+    expect(ideas[0].prompt).toMatch(/^Add an oil pressure trend chart/);
   });
 });

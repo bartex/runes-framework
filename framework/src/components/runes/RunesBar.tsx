@@ -1501,11 +1501,12 @@ export function RunesBar({
                 <li key={idea.id}>
                   <button
                     type="button"
-                    className="flex w-full items-center justify-between gap-3 rounded-[7px] px-1.5 py-1.5 text-left text-[13px] hover:bg-[var(--brand-hover)]"
+                    title={idea.prompt}
+                    className="flex w-full min-w-0 items-center justify-between gap-3 rounded-[7px] px-1.5 py-1.5 text-left text-[13px] hover:bg-[var(--brand-hover)]"
                     onMouseDown={(event) => event.preventDefault()}
                     onClick={() => chooseIdea(idea.prompt, idea.presetId)}
                   >
-                    <span className="truncate">{idea.prompt}</span>
+                    <span className="min-w-0 flex-1 truncate">{idea.prompt}</span>
                     {idea.presetId === undefined ? null : (
                       <span className="shrink-0 rounded-full border border-[var(--brand-line)] px-2 py-0.5 font-mono text-[10px] text-[var(--brand-muted)]">
                         instant

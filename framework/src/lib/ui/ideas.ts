@@ -25,8 +25,18 @@ export interface DynamicIdeasInput {
   offline: boolean;
 }
 
+const VOWEL_START = /^[aeiou]/i;
+
 function readableName(id: string): string {
   return id.replaceAll("_", " ");
+}
+
+export function withIndefiniteArticle(phrase: string): string {
+  if (VOWEL_START.test(phrase)) {
+    return `an ${phrase}`;
+  }
+
+  return `a ${phrase}`;
 }
 
 function plottedMetrics(graph: AppGraph): Set<string> {
@@ -56,7 +66,7 @@ function unplottedMetricIdea(graph: AppGraph, telemetry: readonly TelemetryPoint
 
   return {
     id: `plot_${missing}`,
-    prompt: `Add a ${name} trend chart to the Overview with one line per asset and a limit line`,
+    prompt: `Add ${withIndefiniteArticle(name)} trend chart to the Overview with one line per asset and a limit line`,
   };
 }
 
@@ -82,7 +92,7 @@ function emptyOverviewIdea(graph: AppGraph, records: readonly StoredRecord[]): I
 
   return {
     id: `overview_${entity.id}`,
-    prompt: `Fill the Overview with a ${label} table and a KPI counting the ${count} ${label} records`,
+    prompt: `Fill the Overview with ${withIndefiniteArticle(label)} table and a KPI counting the ${count} ${label} records`,
   };
 }
 
