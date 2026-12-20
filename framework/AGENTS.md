@@ -43,5 +43,7 @@ Upgrade reminders emitted by this project's installed Next.js CLI during `next d
 - `src/lib/ui/drafts.ts`: draft reducer and helpers for form state preservation.
 - `src/lib/ui/dom-inspector.ts`: `inspectDomTree(root)` scans `[data-rune-id]` nodes and
   `formatDomSummary(nodes)` renders the compact `LIVE DOM TREE` prompt section.
+- `src/lib/ui/preferences.ts`: localStorage-backed `autoApply` preference (`runes:auto-activate`)
+  with a `useSyncExternalStore` subscription for the shell.
 - `src/components/ui/card.tsx`: `cardClass` is the shared card surface for block surfaces.
 - `src/components/runes/blocks/BlockHeader.tsx`: title, caption and aside of every block.
